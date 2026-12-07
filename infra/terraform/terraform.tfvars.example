@@ -1,0 +1,5 @@
+aws_region  = "eu-west-1"
+name         = "site-access"
+image        = "123456789012.dkr.ecr.eu-west-1.amazonaws.com/site-access:1.0.0"
+db_password  = "replace-with-a-long-password"
+jwt_secret   = "replace-with-a-unique-secret-at-least-32-chars"
