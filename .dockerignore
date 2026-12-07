@@ -1,0 +1,7 @@
+.git
+.github
+.idea
+target
+infra
+*.md
+agent-tools

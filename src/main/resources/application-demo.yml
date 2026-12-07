@@ -1,0 +1,9 @@
+# Local demo. Loads the fictional Helios Fabrication Campus dataset.
+# Every seeded account uses the password documented in the README.
+spring:
+  flyway:
+    locations: classpath:db/migration,classpath:db/demo
+
+app:
+  jwt:
+    secret: ${JWT_SECRET:demo-only-secret-key-32-characters-min}

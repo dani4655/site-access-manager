@@ -1,0 +1,53 @@
+package dev.fridman.siteaccess.service;
+
+import dev.fridman.siteaccess.domain.AuditLog;
+import dev.fridman.siteaccess.domain.Site;
+import dev.fridman.siteaccess.domain.UserAccount;
+import dev.fridman.siteaccess.repository.AuditLogRepository;
+import java.time.Clock;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class AuditService {
+
+    private static final int DETAIL_LIMIT = 1000;
+
+    private final AuditLogRepository repository;
+    private final Clock clock;
+
+    @Transactional
+    public void record(UserAccount actor, String action, String entityType, String entityId, Site site, String detail) {
+        save(actor, action, entityType, entityId, site, detail);
+    }
+
+    /**
+     * Used when the surrounding transaction is about to roll back, so a blocked decision is still recorded.
+     */
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordCommitted(UserAccount actor, String action, String entityType, String entityId, Site site, String detail) {
+        save(actor, action, entityType, entityId, site, detail);
+    }
+
+    private void save(UserAccount actor, String action, String entityType, String entityId, Site site, String detail) {
+        AuditLog log = new AuditLog();
+        log.setOccurredAt(clock.instant());
+        log.setActor(actor);
+        log.setAction(action);
+        log.setEntityType(entityType);
+        log.setEntityId(entityId);
+        log.setSite(site);
+        log.setDetail(truncate(detail));
+        repository.save(log);
+    }
+
+    private static String truncate(String detail) {
+        if (detail == null || detail.length() <= DETAIL_LIMIT) {
+            return detail;
+        }
+        return detail.substring(0, DETAIL_LIMIT);
+    }
+}

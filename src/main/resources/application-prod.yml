@@ -1,0 +1,18 @@
+# Production profile used by the ECS task definition.
+# There is no default secret and no default database. The process fails to start
+# if JWT_SECRET or SPRING_DATASOURCE_* are missing.
+spring:
+  datasource:
+    url: ${SPRING_DATASOURCE_URL}
+    username: ${SPRING_DATASOURCE_USERNAME}
+    password: ${SPRING_DATASOURCE_PASSWORD}
+
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}
