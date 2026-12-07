@@ -1,0 +1,22 @@
+spring:
+  main:
+    banner-mode: off
+  jpa:
+    open-in-view: false
+
+app:
+  scheduling:
+    enabled: false
+  jwt:
+    issuer: site-access-manager
+    secret: test-only-jwt-secret-key-32-characters!!
+    ttl-minutes: 60
+  permit:
+    max-duration-days: 14
+  seed:
+    test-admin: true
+
+logging:
+  level:
+    org.hibernate.SQL: warn
+    org.testcontainers: info
