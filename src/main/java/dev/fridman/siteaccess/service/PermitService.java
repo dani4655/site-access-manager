@@ -22,6 +22,8 @@ import dev.fridman.siteaccess.domain.policy.AccessPolicy.TrainingFact;
 import dev.fridman.siteaccess.domain.policy.AccessPolicy.WatchFact;
 import dev.fridman.siteaccess.domain.policy.AccessPolicy.ZoneFact;
 import dev.fridman.siteaccess.domain.policy.RuleViolation;
+import dev.fridman.siteaccess.outbox.OutboxService;
+import dev.fridman.siteaccess.outbox.SiteEventPayload;
 import dev.fridman.siteaccess.repository.PermitRepository;
 import dev.fridman.siteaccess.repository.SafetyTrainingRepository;
 import dev.fridman.siteaccess.repository.WatchlistRepository;
@@ -40,6 +42,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -53,6 +59,12 @@ public class PermitService {
 
     private static final int MAX_ZONES = 8;
 
+    /**
+     * Test seam. Production leaves this null. A test sets a barrier of two parties so both
+     * approval transactions observe REQUESTED before either one writes.
+     */
+    public static volatile CyclicBarrier concurrentApprovalBarrier;
+
     private final PermitRepository permits;
     private final ZoneRepository zones;
     private final SafetyTrainingRepository trainings;
@@ -64,6 +76,7 @@ public class PermitService {
     private final ResponseMapper mapper;
     private final AccessPolicy policy;
     private final PermitProperties permitProperties;
+    private final OutboxService outbox;
     private final Clock clock;
 
     @Transactional
@@ -91,6 +104,7 @@ public class PermitService {
         permits.save(permit);
         audit.record(actor, AuditActions.PERMIT_REQUESTED, AuditActions.PERMIT, permit.getId().toString(), site,
                 "subject=" + subject.getFullName());
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_REQUESTED, null, clock.instant());
         return mapper.permit(permit, advisories(permit));
     }
 
@@ -157,6 +171,7 @@ public class PermitService {
         UserAccount actor = currentUser.require();
         Permit permit = loadDetailed(id);
         PermitTransitions.require(permit.getStatus(), PermitStatus.REQUESTED, "approve");
+        awaitConcurrentApproval();
         if (!permit.getSubject().isActive()) {
             block(actor, permit, List.of(new RuleViolation("SUBJECT_INACTIVE", "Subject is inactive")));
         }
@@ -170,6 +185,7 @@ public class PermitService {
         permit.setDecisionNote(Texts.blankToNull(note));
         audit.record(actor, AuditActions.PERMIT_APPROVED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                 String.join("; ", assessment.warnings()));
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_APPROVED, Texts.blankToNull(note), permit.getDecidedAt());
         return mapper.permit(permit, assessment.warnings());
     }
 
@@ -184,6 +200,7 @@ public class PermitService {
         permit.setDecisionNote(note.trim());
         audit.record(actor, AuditActions.PERMIT_REJECTED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                 note.trim());
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_REJECTED, note.trim(), permit.getDecidedAt());
         return mapper.permit(permit, List.of());
     }
 
@@ -198,6 +215,7 @@ public class PermitService {
         permit.setDecisionNote(note.trim());
         audit.record(actor, AuditActions.PERMIT_REVOKED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                 note.trim());
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_REVOKED, note.trim(), permit.getDecidedAt());
         return mapper.permit(permit, List.of());
     }
 
@@ -208,8 +226,24 @@ public class PermitService {
             permit.setStatus(PermitStatus.EXPIRED);
             audit.record(null, AuditActions.PERMIT_EXPIRED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                     "validUntil=" + permit.getValidUntil());
+            outbox.appendPermit(permit, SiteEventPayload.PERMIT_EXPIRED, "validUntil elapsed", clock.instant());
         }
         return due.size();
+    }
+
+    private static void awaitConcurrentApproval() {
+        CyclicBarrier barrier = concurrentApprovalBarrier;
+        if (barrier == null) {
+            return;
+        }
+        try {
+            barrier.await(15, TimeUnit.SECONDS);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for the other approval", exception);
+        } catch (BrokenBarrierException | TimeoutException exception) {
+            throw new IllegalStateException("Concurrent approval barrier failed", exception);
+        }
     }
 
     private void block(UserAccount actor, Permit permit, List<RuleViolation> blockers) {
