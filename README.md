@@ -30,16 +30,24 @@ flowchart TB
   services[Permit, gate, and watchlist services]
   policy[AccessPolicy]
   audit[Audit log]
+  outbox[(outbox_event)]
   db[(PostgreSQL)]
+  relay[Outbox relay]
+  kafka[Kafka KRaft]
+  topics[site.gate-events and site.permit-events]
 
   callers --> security --> api --> services
   services --> policy
   services --> audit
   services --> db
+  services --> outbox
   audit --> db
+  outbox --> db
+  relay --> outbox
+  relay --> kafka --> topics
 ```
 
-Flyway owns the schema. Hibernate validates it and does not generate tables. The approval and gate rules live in `AccessPolicy`, which has no database and no Spring types, so the rules can be unit-tested on their own. Services apply those rules inside a transaction and write the audit row in the same transaction. A blocked approval is the exception: that attempt is committed on its own, because the permit change is rolled back and the attempt still has to be on the record.
+Flyway owns the schema. Hibernate validates it and does not generate tables. The approval and gate rules live in `AccessPolicy`, which has no database and no Spring types, so the rules can be unit-tested on their own. Services apply those rules inside a transaction and write the audit row in the same transaction. That same transaction also writes an outbox row for every gate event and every permit status change. A blocked approval is the exception: that attempt is committed on its own, because the permit change is rolled back and the attempt still has to be on the record. The outbox row is not written in that case, because the permit status did not change.
 
 ```mermaid
 sequenceDiagram
@@ -56,6 +64,29 @@ sequenceDiagram
   Guard->>API: Check out
   Note over API: Exit is allowed even if the permit was revoked or has expired
 ```
+
+## Why outbox?
+
+A gate decision and a Kafka publish are two writes. If the service publishes and then the database rolls back, the stream contains an entry that never happened. If it commits and then the process dies before the publish, the stream misses an entry that did happen. Either failure leaves a downstream consumer arguing with the gate log.
+
+The outbox is a row in PostgreSQL, inserted in the same transaction as the gate event or the permit status change. The transaction stores both or it stores neither. A relay reads pending rows, publishes them, and only then marks them sent. If the broker is down, the row stays pending and the relay tries again with exponential backoff. Publishing is at least once: a crash after the broker accepts the record and before the row is marked sent can send that row twice. `eventId` is in the JSON body and in a Kafka header so a consumer can drop the duplicate. The message key is the person id, and the relay will not publish a later event for that person while an earlier one is still pending, so one person's stream stays in order.
+
+```mermaid
+sequenceDiagram
+  participant API
+  participant DB as PostgreSQL
+  participant Relay as Outbox relay
+  participant Kafka
+  API->>DB: Commit the gate or permit change and the outbox row
+  Relay->>DB: Read pending rows
+  Relay->>Kafka: Publish, key is personId, header is eventId
+  Relay->>DB: Mark the row sent
+  Note over Relay,Kafka: A failed publish leaves the row pending and retries with backoff
+```
+
+`app.kafka.enabled` defaults to false. The API, the tests, and `mvn spring-boot:run` without a broker still commit gate and permit changes, and they still write the outbox row. Setting the flag starts the relay and nothing else about the request path changes. The contract, the header, and the field mapping onto the anomaly detector's `EventCreate` model are in [docs/events.md](docs/events.md).
+
+Gauges `outbox.pending` and `outbox.lag` are on the Actuator metrics endpoint. Pending is the number of rows still waiting. Lag is the age, in seconds, of the oldest of those rows, or zero when the outbox is empty.
 
 ## Domain
 
@@ -104,11 +135,11 @@ At the gate the same training and deny checks run again, because a certificate c
 
 ## Stack
 
-Java 21, Spring Boot 3.5, Spring Security (JWT, stateless), Spring Data JPA, Bean Validation, Flyway, PostgreSQL 16, springdoc OpenAPI, JUnit 5, Testcontainers, Docker, GitHub Actions, Terraform (ECS Fargate and RDS).
+Java 21, Spring Boot 3.5, Spring Security (JWT, stateless), Spring Data JPA, Bean Validation, Flyway, PostgreSQL 16, spring-kafka, Kafka 3.9 in KRaft mode, springdoc OpenAPI, Micrometer, JUnit 5, Testcontainers, Docker, GitHub Actions, Terraform (ECS Fargate and RDS).
 
 ## Run the demo
 
-Docker is the shortest path. It starts PostgreSQL, applies the schema, and loads the Helios campus.
+Docker is the shortest path. It starts PostgreSQL and a single-node Kafka broker in KRaft mode (no ZooKeeper), applies the schema, and loads the Helios campus. The app container sets `APP_KAFKA_ENABLED=true` and points the relay at `kafka:19092` on the compose network.
 
 ```bash
 docker compose up --build
@@ -117,6 +148,19 @@ docker compose up --build
 - API: <http://localhost:8080>
 - Swagger UI: <http://localhost:8080/swagger-ui.html>
 - Health: <http://localhost:8080/actuator/health>
+- Outbox depth: <http://localhost:8080/actuator/metrics/outbox.pending> and <http://localhost:8080/actuator/metrics/outbox.lag>
+- Kafka from the host: `localhost:9092`
+- Kafka UI: <http://localhost:8085>
+
+Topics `site.gate-events` and `site.permit-events` appear when the relay publishes the first row. The UI is [kafbat/kafka-ui](https://github.com/kafbat/kafka-ui), bound to port 8085 so it does not collide with the API.
+
+The process does not need a broker. Outside compose the flag defaults to false, which is how the tests and `mvn spring-boot:run` behave. To start only PostgreSQL and the API from compose, with publishing left off:
+
+```bash
+APP_KAFKA_ENABLED=false docker compose up --build postgres app
+```
+
+Rows still land in `outbox_event`. A later start with the flag on drains them. `docker compose down -v` drops the database so the next start loads a fresh campus. Kafka's log directory is not a named volume, so it is empty on the next start as well.
 
 Every demo account uses the password `Demo#Access1`.
 
@@ -126,8 +170,6 @@ Every demo account uses the password `Demo#Access1`.
 | `manager` | `SECURITY_MANAGER` | Noa Bar |
 | `guard` | `GUARD` | Yossi Azulai |
 | `host` | `HOST_EMPLOYEE` | Dana Levi |
-
-`docker compose down -v` drops the database so the next start loads a fresh campus.
 
 ### Without Docker
 
@@ -226,6 +268,8 @@ Docker must be running. Integration tests start PostgreSQL 16 with Testcontainer
 - `WatchlistFlowTest` blocks approval and a later check-in on `DENY`, and shows `WATCH` on the live roster.
 - `SecurityAccessTest` covers a missing token, a bad password, validation, and the role boundaries.
 - `DemoPasswordHashTest` locks the bcrypt hash in the demo migration to `Demo#Access1`.
+- `OutboxRelayIntegrationTest` starts Kafka with Testcontainers. A committed check-in arrives on `site.gate-events` with the same `eventId` in the body and the header. A check-in whose transaction is rolled back leaves no gate row and nothing on the topic. A publish that throws is retried, and the original row is the one that lands on the topic.
+- `KafkaDisabledTest` checks that the default test profile starts with no Kafka client and that a permit request still writes a pending outbox row.
 
 ## Continuous integration
 
@@ -233,7 +277,7 @@ Docker must be running. Integration tests start PostgreSQL 16 with Testcontainer
 
 ## Deploying to AWS
 
-This stack has not been deployed. There are no cloud credentials in the repo, and nothing here is live.
+This stack has not been deployed. There are no cloud credentials in the repo, and nothing here is live. The ECS task does not set `APP_KAFKA_ENABLED`, and the Terraform sketch does not include a Kafka cluster. With the flag off, the API still commits gate and permit changes and leaves them in `outbox_event`.
 
 `infra/terraform` is a starting point for a real account:
 
@@ -272,6 +316,7 @@ Create the ECR repository first (`terraform apply -target=aws_ecr_repository.app
 - **Stateless JWT, no session cookie, CSRF disabled.** The token carries the role. Passwords are bcrypt hashes and are never returned. Sort fields are chosen by the server so a client cannot request an arbitrary column.
 - **One clock.** Expiry and "is this permit valid now" use an injected `Clock`. The expiry job marks due permits; check-in also expires the permit it is holding so a guard is not admitted on a visit that ended a minute ago.
 - **One person, one entry.** Check-in and check-out lock the person row. Two guards cannot both record an entry.
+- **Publish after commit.** Gate and permit facts are written to `outbox_event` in the same transaction as the domain change. The relay is the only thing that talks to Kafka, and it can be left off. See [Why outbox?](#why-outbox).
 - **Document ids are operational PII.** Guards need them to match a passport or company badge. They are not encrypted here. A production deployment should encrypt that column, limit who can read it, and set a retention period. That work is not done in this repo.
 
 ## Layout
@@ -280,12 +325,14 @@ Create the ECR repository first (`terraform apply -target=aws_ecr_repository.app
 src/main/java/dev/fridman/siteaccess
   domain/          entities, status machine, AccessPolicy
   repository/      Spring Data
+  outbox/          transactional outbox, relay, event contract
   service/         permit, gate, watchlist, audit
   security/        JWT issue and the filter chain
   web/             controllers, DTOs, problem responses
-  job/             permit expiry sweep
+  job/             permit expiry sweep and the outbox relay schedule
 src/main/resources/db/migration   schema
 src/main/resources/db/demo        Helios campus, demo profile only
+docs/events.md                    event contract and the detector field mapping
 infra/terraform                   ECS Fargate + RDS, not applied
 ```
 

@@ -22,6 +22,8 @@ import dev.fridman.siteaccess.domain.policy.AccessPolicy.TrainingFact;
 import dev.fridman.siteaccess.domain.policy.AccessPolicy.WatchFact;
 import dev.fridman.siteaccess.domain.policy.AccessPolicy.ZoneFact;
 import dev.fridman.siteaccess.domain.policy.RuleViolation;
+import dev.fridman.siteaccess.outbox.OutboxService;
+import dev.fridman.siteaccess.outbox.SiteEventPayload;
 import dev.fridman.siteaccess.repository.PermitRepository;
 import dev.fridman.siteaccess.repository.SafetyTrainingRepository;
 import dev.fridman.siteaccess.repository.WatchlistRepository;
@@ -64,6 +66,7 @@ public class PermitService {
     private final ResponseMapper mapper;
     private final AccessPolicy policy;
     private final PermitProperties permitProperties;
+    private final OutboxService outbox;
     private final Clock clock;
 
     @Transactional
@@ -91,6 +94,7 @@ public class PermitService {
         permits.save(permit);
         audit.record(actor, AuditActions.PERMIT_REQUESTED, AuditActions.PERMIT, permit.getId().toString(), site,
                 "subject=" + subject.getFullName());
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_REQUESTED, null, clock.instant());
         return mapper.permit(permit, advisories(permit));
     }
 
@@ -170,6 +174,7 @@ public class PermitService {
         permit.setDecisionNote(Texts.blankToNull(note));
         audit.record(actor, AuditActions.PERMIT_APPROVED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                 String.join("; ", assessment.warnings()));
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_APPROVED, Texts.blankToNull(note), permit.getDecidedAt());
         return mapper.permit(permit, assessment.warnings());
     }
 
@@ -184,6 +189,7 @@ public class PermitService {
         permit.setDecisionNote(note.trim());
         audit.record(actor, AuditActions.PERMIT_REJECTED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                 note.trim());
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_REJECTED, note.trim(), permit.getDecidedAt());
         return mapper.permit(permit, List.of());
     }
 
@@ -198,6 +204,7 @@ public class PermitService {
         permit.setDecisionNote(note.trim());
         audit.record(actor, AuditActions.PERMIT_REVOKED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                 note.trim());
+        outbox.appendPermit(permit, SiteEventPayload.PERMIT_REVOKED, note.trim(), permit.getDecidedAt());
         return mapper.permit(permit, List.of());
     }
 
@@ -208,6 +215,7 @@ public class PermitService {
             permit.setStatus(PermitStatus.EXPIRED);
             audit.record(null, AuditActions.PERMIT_EXPIRED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                     "validUntil=" + permit.getValidUntil());
+            outbox.appendPermit(permit, SiteEventPayload.PERMIT_EXPIRED, "validUntil elapsed", clock.instant());
         }
         return due.size();
     }
