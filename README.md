@@ -270,6 +270,7 @@ Docker must be running. Integration tests start PostgreSQL 16 with Testcontainer
 - `DemoPasswordHashTest` locks the bcrypt hash in the demo migration to `Demo#Access1`.
 - `OutboxRelayIntegrationTest` starts Kafka with Testcontainers. A committed check-in arrives on `site.gate-events` with the same `eventId` in the body and the header. A check-in whose transaction is rolled back leaves no gate row and nothing on the topic. A publish that throws is retried, and the original row is the one that lands on the topic.
 - `KafkaDisabledTest` checks that the default test profile starts with no Kafka client and that a permit request still writes a pending outbox row.
+- `ConcurrentPermitApprovalTest` approves one requested permit from two threads. One call returns 200, the other returns 409, the permit is `APPROVED`, and there is one `permit.approved` outbox row.
 
 ## Continuous integration
 
@@ -306,6 +307,12 @@ terraform apply
 ```
 
 Create the ECR repository first (`terraform apply -target=aws_ecr_repository.app`), push the image, then apply the rest. `terraform output alb_dns_name` is the public endpoint. Do not commit `terraform.tfvars`.
+
+## Concurrency
+
+Two managers can open the same requested permit and approve it together. `permit.version` is incremented on every update. The approval update matches the version that was read, so the second commit changes no row. Spring raises `OptimisticLockingFailureException`, and the API returns HTTP 409. That transaction rolls back, including the outbox insert, so only the approval that committed is published.
+
+A later approval, after the first has committed, is still rejected by the status check in `PermitTransitions.require`. The version check covers the overlap that check cannot see.
 
 ## Design choices
 

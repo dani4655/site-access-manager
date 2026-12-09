@@ -42,6 +42,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.BrokenBarrierException;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
@@ -54,6 +58,12 @@ import org.springframework.transaction.annotation.Transactional;
 public class PermitService {
 
     private static final int MAX_ZONES = 8;
+
+    /**
+     * Test seam. Production leaves this null. A test sets a barrier of two parties so both
+     * approval transactions observe REQUESTED before either one writes.
+     */
+    public static volatile CyclicBarrier concurrentApprovalBarrier;
 
     private final PermitRepository permits;
     private final ZoneRepository zones;
@@ -161,6 +171,7 @@ public class PermitService {
         UserAccount actor = currentUser.require();
         Permit permit = loadDetailed(id);
         PermitTransitions.require(permit.getStatus(), PermitStatus.REQUESTED, "approve");
+        awaitConcurrentApproval();
         if (!permit.getSubject().isActive()) {
             block(actor, permit, List.of(new RuleViolation("SUBJECT_INACTIVE", "Subject is inactive")));
         }
@@ -218,6 +229,21 @@ public class PermitService {
             outbox.appendPermit(permit, SiteEventPayload.PERMIT_EXPIRED, "validUntil elapsed", clock.instant());
         }
         return due.size();
+    }
+
+    private static void awaitConcurrentApproval() {
+        CyclicBarrier barrier = concurrentApprovalBarrier;
+        if (barrier == null) {
+            return;
+        }
+        try {
+            barrier.await(15, TimeUnit.SECONDS);
+        } catch (InterruptedException exception) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while waiting for the other approval", exception);
+        } catch (BrokenBarrierException | TimeoutException exception) {
+            throw new IllegalStateException("Concurrent approval barrier failed", exception);
+        }
     }
 
     private void block(UserAccount actor, Permit permit, List<RuleViolation> blockers) {
