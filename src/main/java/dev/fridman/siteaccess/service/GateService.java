@@ -24,6 +24,8 @@ import dev.fridman.siteaccess.repository.GateEventRepository;
 import dev.fridman.siteaccess.repository.PermitRepository;
 import dev.fridman.siteaccess.repository.PersonRepository;
 import dev.fridman.siteaccess.repository.SafetyTrainingRepository;
+import dev.fridman.siteaccess.outbox.OutboxService;
+import dev.fridman.siteaccess.outbox.SiteEventPayload;
 import dev.fridman.siteaccess.repository.WatchlistRepository;
 import dev.fridman.siteaccess.security.CurrentUser;
 import dev.fridman.siteaccess.web.ResponseMapper;
@@ -64,6 +66,7 @@ public class GateService {
     private final AuditService audit;
     private final AccessPolicy policy;
     private final ResponseMapper mapper;
+    private final OutboxService outbox;
     private final Clock clock;
 
     @Transactional
@@ -138,6 +141,7 @@ public class GateService {
         event.setRecordedBy(guard);
         event.setNote(Texts.blankToNull(request.note()));
         events.save(event);
+        outbox.appendGate(event);
         audit.record(guard, AuditActions.GATE_CHECK_OUT, AuditActions.GATE_EVENT, event.getId().toString(), site,
                 "gate=" + event.getGateName());
         String message = "Exit recorded";
@@ -268,7 +272,9 @@ public class GateService {
         event.setRecordedBy(guard);
         event.setNote(Texts.blankToNull(note));
         event.setDenialReason(denialReason);
-        return events.save(event);
+        GateEvent saved = events.save(event);
+        outbox.appendGate(saved);
+        return saved;
     }
 
     private void expireIfDue(Permit permit) {
@@ -276,6 +282,7 @@ public class GateService {
             permit.setStatus(PermitStatus.EXPIRED);
             audit.record(null, AuditActions.PERMIT_EXPIRED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                     "validUntil=" + permit.getValidUntil());
+            outbox.appendPermit(permit, SiteEventPayload.PERMIT_EXPIRED, "validUntil elapsed", clock.instant());
         }
     }
 

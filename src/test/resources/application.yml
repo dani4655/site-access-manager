@@ -3,6 +3,18 @@ spring:
     banner-mode: off
   jpa:
     open-in-view: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include:
+          - health
+          - info
+          - metrics
 
 app:
   scheduling:

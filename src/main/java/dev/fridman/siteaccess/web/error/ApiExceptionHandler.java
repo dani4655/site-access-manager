@@ -9,9 +9,11 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -66,6 +68,15 @@ public class ApiExceptionHandler {
     @ExceptionHandler(ConflictException.class)
     ProblemDetail conflict(ConflictException exception, HttpServletRequest request) {
         return ApiErrors.of(HttpStatus.CONFLICT, "Conflict", exception.getMessage(), request.getRequestURI());
+    }
+
+    @ExceptionHandler({OptimisticLockingFailureException.class, ObjectOptimisticLockingFailureException.class})
+    ProblemDetail optimisticLock(OptimisticLockingFailureException exception, HttpServletRequest request) {
+        return ApiErrors.of(
+                HttpStatus.CONFLICT,
+                "Conflict",
+                "The permit was changed by a concurrent update",
+                request.getRequestURI());
     }
 
     @ExceptionHandler(AccessDeniedException.class)

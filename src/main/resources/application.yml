@@ -17,6 +17,9 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
 
 server:
   port: ${PORT:8080}
@@ -29,7 +32,10 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include:
+          - health
+          - info
+          - metrics
   endpoint:
     health:
       probes:
@@ -57,3 +63,12 @@ app:
   permit:
     max-duration-days: 14
   expiry-scan-ms: 60000
+  kafka:
+    enabled: ${APP_KAFKA_ENABLED:false}
+    bootstrap-servers: ${SPRING_KAFKA_BOOTSTRAP_SERVERS:localhost:9092}
+  outbox:
+    batch-size: 50
+    poll-ms: 1000
+    publish-timeout-ms: 10000
+    retry-min-ms: 1000
+    retry-max-ms: 300000
