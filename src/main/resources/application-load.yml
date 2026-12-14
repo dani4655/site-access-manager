@@ -1,0 +1,17 @@
+# Synthetic Helios campus for the morning-rush benchmark. Does not load the demo dataset.
+spring:
+  datasource:
+    hikari:
+      data-source-properties:
+        reWriteBatchedInserts: true
+
+app:
+  scheduling:
+    enabled: false
+  kafka:
+    enabled: false
+  jwt:
+    secret: ${JWT_SECRET:load-only-secret-key-32-characters-min}
+    ttl-minutes: 240
+  load:
+    fixture: ${HELIOS_LOAD_FIXTURE:perf/fixtures/morning-rush.json}
