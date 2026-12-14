@@ -5,6 +5,9 @@ spring:
     url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/siteaccess}
     username: ${SPRING_DATASOURCE_USERNAME:siteaccess}
     password: ${SPRING_DATASOURCE_PASSWORD:siteaccess}
+    hikari:
+      # Morning-rush measurement picked 20. See docs/performance.md.
+      maximum-pool-size: ${HIKARI_MAX_POOL_SIZE:20}
   jpa:
     open-in-view: false
     hibernate:

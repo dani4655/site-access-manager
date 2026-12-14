@@ -36,11 +36,14 @@ import dev.fridman.siteaccess.web.dto.PermitDtos.PermitResponse;
 import jakarta.persistence.criteria.Predicate;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.Year;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
@@ -160,9 +163,26 @@ public class PermitService {
         }
         sites.load(siteId);
         var now = clock.instant();
-        return permits.findExpiring(siteId, PermitStatus.APPROVED, now, now.plus(Duration.ofHours(withinHours)))
-                .stream()
-                .map(permit -> mapper.permit(permit, advisories(permit)))
+        List<Permit> due = permits.findExpiring(siteId, PermitStatus.APPROVED, now, now.plus(Duration.ofHours(withinHours)));
+        if (due.isEmpty()) {
+            return List.of();
+        }
+        List<Long> personIds = due.stream().map(permit -> permit.getSubject().getId()).distinct().toList();
+        Map<Long, List<SafetyTraining>> trainingByPerson = new LinkedHashMap<>();
+        for (SafetyTraining training : trainings.findByPersonIds(personIds)) {
+            trainingByPerson.computeIfAbsent(training.getPerson().getId(), key -> new ArrayList<>()).add(training);
+        }
+        Map<Long, List<WatchlistEntry>> watchByPerson = new LinkedHashMap<>();
+        for (WatchlistEntry entry : watchlist.findActiveForPeople(personIds, siteId)) {
+            watchByPerson.computeIfAbsent(entry.getPerson().getId(), key -> new ArrayList<>()).add(entry);
+        }
+        return due.stream()
+                .map(permit -> mapper.permit(permit, advisories(
+                        permit,
+                        trainingByPerson.getOrDefault(permit.getSubject().getId(), List.of()),
+                        applicable(watchByPerson.getOrDefault(permit.getSubject().getId(), List.of()),
+                                permit.getValidFrom(),
+                                permit.getValidUntil()))))
                 .toList();
     }
 
@@ -340,7 +360,18 @@ public class PermitService {
         if (permit.getStatus() != PermitStatus.REQUESTED && permit.getStatus() != PermitStatus.APPROVED) {
             return List.of();
         }
-        ApprovalAssessment assessment = policy.assessApproval(facts(permit));
+        return advisories(
+                permit,
+                trainings.findByPerson_IdOrderByValidUntilDesc(permit.getSubject().getId()),
+                watchlist.findApplicable(
+                        permit.getSubject().getId(), permit.getSite().getId(), permit.getValidFrom(), permit.getValidUntil()));
+    }
+
+    private List<String> advisories(Permit permit, List<SafetyTraining> trainingRows, List<WatchlistEntry> watchRows) {
+        if (permit.getStatus() != PermitStatus.REQUESTED && permit.getStatus() != PermitStatus.APPROVED) {
+            return List.of();
+        }
+        ApprovalAssessment assessment = policy.assessApproval(facts(permit, trainingRows, watchRows));
         List<String> notes = new ArrayList<>(assessment.warnings());
         if (permit.getStatus() == PermitStatus.APPROVED) {
             assessment.blockers().forEach(blocker ->
@@ -351,18 +382,29 @@ public class PermitService {
         return List.copyOf(notes);
     }
 
+    private static List<WatchlistEntry> applicable(List<WatchlistEntry> entries, Instant windowStart, Instant windowEnd) {
+        return entries.stream()
+                .filter(entry -> !entry.getActiveFrom().isAfter(windowEnd)
+                        && (entry.getActiveUntil() == null || !entry.getActiveUntil().isBefore(windowStart)))
+                .toList();
+    }
+
     private ApprovalFacts facts(Permit permit) {
-        List<TrainingFact> trainingFacts = trainings.findByPerson_IdOrderByValidUntilDesc(permit.getSubject().getId()).stream()
+        return facts(
+                permit,
+                trainings.findByPerson_IdOrderByValidUntilDesc(permit.getSubject().getId()),
+                watchlist.findApplicable(
+                        permit.getSubject().getId(), permit.getSite().getId(), permit.getValidFrom(), permit.getValidUntil()));
+    }
+
+    private ApprovalFacts facts(Permit permit, List<SafetyTraining> trainingRows, List<WatchlistEntry> watchRows) {
+        List<TrainingFact> trainingFacts = trainingRows.stream()
                 .map(training -> new TrainingFact(training.getTrainingCode(), training.getValidUntil()))
                 .toList();
         List<ZoneFact> zoneFacts = permit.getZones().stream()
                 .map(zone -> new ZoneFact(zone.getId(), zone.getCode(), zone.getSensitivity(), zone.isEscortRequired()))
                 .toList();
-        List<WatchFact> watchFacts = watchlist.findApplicable(
-                        permit.getSubject().getId(), permit.getSite().getId(), permit.getValidFrom(), permit.getValidUntil())
-                .stream()
-                .map(this::watchFact)
-                .toList();
+        List<WatchFact> watchFacts = watchRows.stream().map(this::watchFact).toList();
         return new ApprovalFacts(
                 permit.getValidFrom(),
                 permit.getValidUntil(),

@@ -11,8 +11,6 @@ import dev.fridman.siteaccess.domain.PermitStatus;
 import dev.fridman.siteaccess.domain.Person;
 import dev.fridman.siteaccess.domain.Site;
 import dev.fridman.siteaccess.domain.UserAccount;
-import dev.fridman.siteaccess.domain.WatchSeverity;
-import dev.fridman.siteaccess.domain.WatchlistEntry;
 import dev.fridman.siteaccess.domain.Zone;
 import dev.fridman.siteaccess.domain.policy.AccessPolicy;
 import dev.fridman.siteaccess.domain.policy.AccessPolicy.CheckInAssessment;
@@ -40,11 +38,14 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import dev.fridman.siteaccess.service.GateReadQueries.GateCount;
+import dev.fridman.siteaccess.service.GateReadQueries.OpenVisit;
+import dev.fridman.siteaccess.service.GateReadQueries.WatchHit;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TreeMap;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -57,6 +58,7 @@ public class GateService {
     private static final List<GateEventType> MOVEMENT = List.copyOf(EnumSet.of(GateEventType.CHECK_IN, GateEventType.CHECK_OUT));
 
     private final GateEventRepository events;
+    private final GateReadQueries reads;
     private final PermitRepository permits;
     private final PersonRepository people;
     private final SafetyTrainingRepository trainings;
@@ -89,7 +91,10 @@ public class GateService {
                     .orElse(null);
         }
 
-        boolean onSite = isOnSite(permit.getSite().getId(), subject.getId());
+        boolean onSite = events.findLatestMovementType(permit.getSite().getId(), subject.getId()).stream()
+                .findFirst()
+                .filter("CHECK_IN"::equals)
+                .isPresent();
         var now = clock.instant();
         List<TrainingFact> trainingFacts = trainings.findByPerson_IdOrderByValidUntilDesc(subject.getId()).stream()
                 .map(training -> new TrainingFact(training.getTrainingCode(), training.getValidUntil()))
@@ -154,34 +159,36 @@ public class GateService {
     @Transactional(readOnly = true)
     public List<OnSiteResponse> onSite(Long siteId) {
         currentUser.require();
-        Site site = sites.load(siteId);
-        var now = clock.instant();
-        List<OnSiteResponse> roster = new ArrayList<>();
-        for (GateEvent event : events.findOpenVisits(siteId, MOVEMENT, GateEventType.CHECK_IN)) {
-            List<WatchlistEntry> hits = watchlist.findApplicable(event.getPerson().getId(), siteId, now, now);
-            WatchlistEntry flagged = hits.stream()
-                    .filter(hit -> hit.getSeverity() == WatchSeverity.DENY)
-                    .findFirst()
-                    .orElse(hits.isEmpty() ? null : hits.getFirst());
-            Permit permit = event.getPermit();
-            List<String> zoneCodes = permit == null
-                    ? List.of()
-                    : permit.getZones().stream().map(Zone::getCode).sorted().toList();
-            roster.add(new OnSiteResponse(
-                    event.getPerson().getId(),
-                    event.getPerson().getFullName(),
-                    event.getPerson().getPersonType().name(),
-                    event.getPerson().getCompany(),
-                    event.getOccurredAt(),
-                    event.getGateName(),
-                    event.getZone() == null ? null : event.getZone().getCode(),
-                    permit == null ? null : permit.getReference(),
-                    permit == null ? null : permit.getStatus().name(),
-                    zoneCodes,
-                    flagged == null ? null : flagged.getSeverity().name(),
-                    flagged == null ? null : flagged.getReason()));
+        sites.load(siteId);
+        List<OpenVisit> visits = reads.openVisits(siteId);
+        if (visits.isEmpty()) {
+            return List.of();
         }
-        roster.sort(Comparator.comparing(OnSiteResponse::checkedInAt));
+        var now = clock.instant();
+        List<Long> personIds = visits.stream().map(OpenVisit::personId).toList();
+        List<Long> permitIds = visits.stream().map(OpenVisit::permitId).filter(Objects::nonNull).distinct().toList();
+        Map<Long, WatchHit> watches = reads.watchFlags(siteId, personIds, now);
+        Map<Long, List<String>> zones = reads.zoneCodes(permitIds);
+        List<OnSiteResponse> roster = new ArrayList<>(visits.size());
+        for (OpenVisit visit : visits) {
+            WatchHit watch = watches.get(visit.personId());
+            List<String> zoneCodes = visit.permitId() == null
+                    ? List.of()
+                    : zones.getOrDefault(visit.permitId(), List.of());
+            roster.add(new OnSiteResponse(
+                    visit.personId(),
+                    visit.fullName(),
+                    visit.personType(),
+                    visit.company(),
+                    visit.checkedInAt(),
+                    visit.gateName(),
+                    visit.zoneCode(),
+                    visit.permitReference(),
+                    visit.permitStatus(),
+                    zoneCodes,
+                    watch == null ? null : watch.severity(),
+                    watch == null ? null : watch.reason()));
+        }
         return roster;
     }
 
@@ -192,40 +199,38 @@ public class GateService {
         ZoneId zone = ZoneId.of(site.getTimezone());
         LocalDate reportDate = date == null ? LocalDate.now(clock.withZone(zone)) : date;
         ZonedDateTime start = reportDate.atStartOfDay(zone);
-        List<GateEvent> day = events.findBySite_IdAndOccurredAtGreaterThanEqualAndOccurredAtLessThanOrderByOccurredAtAsc(
-                siteId, start.toInstant(), start.plusDays(1).toInstant());
+        var from = start.toInstant();
+        var to = start.plusDays(1).toInstant();
 
         long checkIns = 0;
         long checkOuts = 0;
         long denials = 0;
         Map<String, long[]> byGate = new TreeMap<>();
-        Map<String, Long> reasons = new TreeMap<>();
-        for (GateEvent event : day) {
-            long[] counts = byGate.computeIfAbsent(event.getGateName(), key -> new long[3]);
-            switch (event.getEventType()) {
-                case CHECK_IN -> {
-                    checkIns++;
-                    counts[0]++;
+        for (GateCount row : reads.dailyCounts(siteId, from, to)) {
+            long[] counts = byGate.computeIfAbsent(row.gateName(), key -> new long[3]);
+            switch (row.eventType()) {
+                case "CHECK_IN" -> {
+                    checkIns += row.count();
+                    counts[0] += row.count();
                 }
-                case CHECK_OUT -> {
-                    checkOuts++;
-                    counts[1]++;
+                case "CHECK_OUT" -> {
+                    checkOuts += row.count();
+                    counts[1] += row.count();
                 }
-                case DENIED -> {
-                    denials++;
-                    counts[2]++;
-                    if (event.getDenialReason() != null) {
-                        reasons.merge(event.getDenialReason(), 1L, Long::sum);
-                    }
+                case "DENIED" -> {
+                    denials += row.count();
+                    counts[2] += row.count();
+                }
+                default -> {
+                    // event_type is constrained to the three values above
                 }
             }
         }
         List<GateBreakdown> gates = byGate.entrySet().stream()
                 .map(entry -> new GateBreakdown(entry.getKey(), entry.getValue()[0], entry.getValue()[1], entry.getValue()[2]))
                 .toList();
-        List<ReasonCount> denialReasons = reasons.entrySet().stream()
-                .sorted(Map.Entry.<String, Long>comparingByValue().reversed())
-                .map(entry -> new ReasonCount(entry.getKey(), entry.getValue()))
+        List<ReasonCount> denialReasons = reads.denialReasons(siteId, from, to).stream()
+                .map(row -> new ReasonCount(row.reason(), row.count()))
                 .toList();
         return new GateActivityReport(
                 siteId,
@@ -234,7 +239,7 @@ public class GateService {
                 checkIns,
                 checkOuts,
                 denials,
-                events.findOpenVisits(siteId, MOVEMENT, GateEventType.CHECK_IN).size(),
+                reads.openVisitCount(siteId),
                 gates,
                 denialReasons);
     }
@@ -286,9 +291,4 @@ public class GateService {
         }
     }
 
-    private boolean isOnSite(Long siteId, Long personId) {
-        return events.findFirstBySite_IdAndPerson_IdAndEventTypeInOrderByOccurredAtDescIdDesc(siteId, personId, MOVEMENT)
-                .filter(event -> event.getEventType() == GateEventType.CHECK_IN)
-                .isPresent();
-    }
 }

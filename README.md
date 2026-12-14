@@ -272,9 +272,19 @@ Docker must be running. Integration tests start PostgreSQL 16 with Testcontainer
 - `KafkaDisabledTest` checks that the default test profile starts with no Kafka client and that a permit request still writes a pending outbox row.
 - `ConcurrentPermitApprovalTest` approves one requested permit from two threads. One call returns 200, the other returns 409, the permit is `APPROVED`, and there is one `permit.approved` outbox row.
 
+## Performance
+
+[docs/performance.md](docs/performance.md) records the morning-rush load test and the SQL changes, with before and after numbers from a local benchmark on synthetic Helios data. That benchmark is not a deployment result.
+
+```bash
+mvn -B -DskipTests package
+SPRING_PROFILES_ACTIVE=load java -jar target/site-access-manager.jar
+k6 run perf/morning-rush.js
+```
+
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs `mvn verify` and then `docker build` on every push and pull request. The image is built and not pushed. There is no registry credential in this repository.
+`.github/workflows/ci.yml` runs `mvn verify` and a short morning-rush k6 smoke (`perf-smoke`) on every push and pull request. `docker build` runs after the tests pass. The image is built and not pushed. There is no registry credential in this repository.
 
 ## Deploying to AWS
 
@@ -339,6 +349,8 @@ src/main/java/dev/fridman/siteaccess
   job/             permit expiry sweep and the outbox relay schedule
 src/main/resources/db/migration   schema
 src/main/resources/db/demo        Helios campus, demo profile only
+perf/                             k6 morning-rush scenario
+docs/performance.md               measured morning-rush before and after
 docs/events.md                    event contract and the detector field mapping
 infra/terraform                   ECS Fargate + RDS, not applied
 ```

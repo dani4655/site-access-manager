@@ -25,6 +25,64 @@ jobs:
       - name: Test
         run: mvn -B verify
 
+  perf-smoke:
+    name: Morning rush smoke
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: siteaccess
+          POSTGRES_USER: siteaccess
+          POSTGRES_PASSWORD: siteaccess
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U siteaccess -d siteaccess"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+      - name: Package
+        run: mvn -B -DskipTests package
+      - name: Install k6
+        run: |
+          curl -fsSL -o /tmp/k6.tar.gz https://github.com/grafana/k6/releases/download/v1.4.2/k6-v1.4.2-linux-amd64.tar.gz
+          sudo tar -xzf /tmp/k6.tar.gz -C /usr/local/bin --strip-components=1 --wildcards '*/k6'
+          k6 version
+      - name: Start API with the Helios load profile
+        run: |
+          mkdir -p perf/results
+          SPRING_PROFILES_ACTIVE=load \
+          SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/siteaccess \
+          SPRING_DATASOURCE_USERNAME=siteaccess \
+          SPRING_DATASOURCE_PASSWORD=siteaccess \
+          java -jar target/site-access-manager.jar > perf/results/app.log 2>&1 &
+          echo $! > perf/results/app.pid
+          for i in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/actuator/health >/dev/null && test -f perf/fixtures/morning-rush.json; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "API did not become ready"
+          tail -80 perf/results/app.log
+          exit 1
+      - name: k6 smoke
+        run: K6_SMOKE=1 k6 run perf/morning-rush.js
+      - name: Upload k6 summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: k6-summary
+          path: perf/results/k6-summary.json
+
   docker:
     name: Build image
     runs-on: ubuntu-latest
