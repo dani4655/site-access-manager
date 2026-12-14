@@ -2,7 +2,6 @@ package dev.fridman.siteaccess.repository;
 
 import dev.fridman.siteaccess.domain.GateEvent;
 import dev.fridman.siteaccess.domain.GateEventType;
-import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -12,27 +11,21 @@ import org.springframework.data.repository.query.Param;
 
 public interface GateEventRepository extends JpaRepository<GateEvent, Long> {
 
-    @Query("""
-            select e from GateEvent e
-            where e.site.id = :siteId
-              and e.eventType in :movement
-              and e.id = (
-                  select max(e2.id) from GateEvent e2
-                  where e2.site.id = :siteId
-                    and e2.person.id = e.person.id
-                    and e2.eventType in :movement
-              )
-              and e.eventType = :checkIn
-            order by e.occurredAt desc
-            """)
-    List<GateEvent> findOpenVisits(
-            @Param("siteId") Long siteId,
-            @Param("movement") Collection<GateEventType> movement,
-            @Param("checkIn") GateEventType checkIn);
+    /**
+     * Event types are literals so PostgreSQL can use the partial movement index.
+     * A bind-parameter {@code IN} list does not imply that index predicate.
+     */
+    @Query(value = """
+            select event_type
+            from gate_event
+            where site_id = :siteId
+              and person_id = :personId
+              and event_type in ('CHECK_IN', 'CHECK_OUT')
+            order by occurred_at desc, id desc
+            limit 1
+            """, nativeQuery = true)
+    List<String> findLatestMovementType(@Param("siteId") long siteId, @Param("personId") long personId);
 
     Optional<GateEvent> findFirstBySite_IdAndPerson_IdAndEventTypeInOrderByOccurredAtDescIdDesc(
             Long siteId, Long personId, Collection<GateEventType> types);
-
-    List<GateEvent> findBySite_IdAndOccurredAtGreaterThanEqualAndOccurredAtLessThanOrderByOccurredAtAsc(
-            Long siteId, Instant start, Instant end);
 }

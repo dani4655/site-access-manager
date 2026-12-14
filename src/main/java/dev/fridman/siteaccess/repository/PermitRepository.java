@@ -26,8 +26,9 @@ public interface PermitRepository extends JpaRepository<Permit, Long>, JpaSpecif
             """)
     List<Permit> findDueForExpiry(@Param("status") PermitStatus status, @Param("now") Instant now);
 
+    @EntityGraph(attributePaths = {"site", "subject", "host", "zones", "requestedBy", "decidedBy"})
     @Query("""
-            select p from Permit p
+            select distinct p from Permit p
             where p.site.id = :siteId
               and p.status = :status
               and p.validUntil > :now

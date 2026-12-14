@@ -12,3 +12,5 @@ target/
 *.tfstate.*
 .terraform/
 crash.log
+perf/fixtures/morning-rush.json
+perf/results/
