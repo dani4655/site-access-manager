@@ -65,6 +65,18 @@ sequenceDiagram
   Note over API: Exit is allowed even if the permit was revoked or has expired
 ```
 
+## Performance
+
+These figures are a local k6 benchmark on synthetic data (30 VUs, 4,000 iterations, PostgreSQL 16), not a production deployment. Check-in p50 went from 403.7 ms to 102.8 ms, p95 from 1,028.6 ms to 209.3 ms, and p99 from 1,521.5 ms to 299.3 ms. Throughput went from 36.81 to 146.37 check-ins/s, with 0 HTTP errors. Each admitted check-in is 9 queries, locked by `CheckInStatementCountTest`. The live-roster plan went from 209.662 ms to 16.831 ms. The runs, the plans, and the statement counts are in [docs/performance.md](docs/performance.md).
+
+The roster N+1 of 1,603 statements and the expiring-permit read of 881 statements were starving the Hikari pool. Set-based reads, the indexes in `V4__read_path_indexes.sql`, and a Hikari pool of 20 fixed that.
+
+```bash
+mvn -B -DskipTests package
+SPRING_PROFILES_ACTIVE=load java -jar target/site-access-manager.jar
+k6 run perf/morning-rush.js
+```
+
 ## Why outbox?
 
 A gate decision and a Kafka publish are two writes. If the service publishes and then the database rolls back, the stream contains an entry that never happened. If it commits and then the process dies before the publish, the stream misses an entry that did happen. Either failure leaves a downstream consumer arguing with the gate log.
@@ -271,16 +283,6 @@ Docker must be running. Integration tests start PostgreSQL 16 with Testcontainer
 - `OutboxRelayIntegrationTest` starts Kafka with Testcontainers. A committed check-in arrives on `site.gate-events` with the same `eventId` in the body and the header. A check-in whose transaction is rolled back leaves no gate row and nothing on the topic. A publish that throws is retried, and the original row is the one that lands on the topic.
 - `KafkaDisabledTest` checks that the default test profile starts with no Kafka client and that a permit request still writes a pending outbox row.
 - `ConcurrentPermitApprovalTest` approves one requested permit from two threads. One call returns 200, the other returns 409, the permit is `APPROVED`, and there is one `permit.approved` outbox row.
-
-## Performance
-
-[docs/performance.md](docs/performance.md) records the morning-rush load test and the SQL changes, with before and after numbers from a local benchmark on synthetic Helios data. That benchmark is not a deployment result.
-
-```bash
-mvn -B -DskipTests package
-SPRING_PROFILES_ACTIVE=load java -jar target/site-access-manager.jar
-k6 run perf/morning-rush.js
-```
 
 ## Continuous integration
 
