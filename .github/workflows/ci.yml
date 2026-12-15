@@ -90,4 +90,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build image
-        run: docker build -t site-access-manager:${{ github.sha }} .
+        run: |
+          for attempt in 1 2 3; do
+            if docker build -t "site-access-manager:${{ github.sha }}" .; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "Image build failed (attempt ${attempt}); waiting before retry."
+            sleep $((attempt * 30))
+          done
