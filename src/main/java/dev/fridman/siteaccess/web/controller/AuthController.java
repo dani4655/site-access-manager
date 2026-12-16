@@ -7,6 +7,7 @@ import dev.fridman.siteaccess.web.dto.AuthDtos.LoginResponse;
 import dev.fridman.siteaccess.web.dto.UserDtos.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -24,10 +25,10 @@ public class AuthController {
     private final AuthService authService;
     private final UserAdminService users;
 
-    @Operation(summary = "Exchange a username and password for a JWT", security = {})
+    @Operation(summary = "Exchange a username and password for a JWT. Repeated failures lock the username and the client IP.", security = {})
     @PostMapping("/auth/login")
-    public LoginResponse login(@Valid @RequestBody LoginRequest request) {
-        return authService.login(request);
+    public LoginResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
+        return authService.login(request, httpRequest.getRemoteAddr());
     }
 
     @Operation(summary = "Return the authenticated account")

@@ -42,6 +42,15 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 20
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -63,6 +72,8 @@ jobs:
           SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/siteaccess \
           SPRING_DATASOURCE_USERNAME=siteaccess \
           SPRING_DATASOURCE_PASSWORD=siteaccess \
+          SPRING_DATA_REDIS_HOST=localhost \
+          SPRING_DATA_REDIS_PORT=6379 \
           java -jar target/site-access-manager.jar > perf/results/app.log 2>&1 &
           echo $! > perf/results/app.pid
           for i in $(seq 1 60); do

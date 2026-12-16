@@ -20,6 +20,14 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  data:
+    redis:
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      timeout: ${SPRING_DATA_REDIS_TIMEOUT:250ms}
+      connect-timeout: ${SPRING_DATA_REDIS_CONNECT_TIMEOUT:250ms}
+      repositories:
+        enabled: false
   autoconfigure:
     exclude:
       - org.springframework.boot.autoconfigure.kafka.KafkaAutoConfiguration
@@ -32,6 +40,10 @@ server:
     include-stacktrace: never
 
 management:
+  health:
+    redis:
+      # Redis is optional for serving the gate. A cache outage must not fail the health check.
+      enabled: false
   endpoints:
     web:
       exposure:
@@ -75,3 +87,9 @@ app:
     publish-timeout-ms: 10000
     retry-min-ms: 1000
     retry-max-ms: 300000
+  idempotency:
+    ttl: 24h
+    wait: 10s
+  login-protection:
+    max-failures: ${LOGIN_MAX_FAILURES:5}
+    window: ${LOGIN_WINDOW:15m}
