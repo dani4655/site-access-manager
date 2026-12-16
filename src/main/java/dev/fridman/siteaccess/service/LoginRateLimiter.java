@@ -14,15 +14,19 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
 
 /**
- * Sliding-window failure counter per username and per client IP.
- * Five failures inside the window (the default) lock that key until the oldest failure ages out.
- * Further attempts do not add new failures, so the lock is not extended by someone who keeps trying.
+ * Sliding-window failure counters with separate limits.
+ * The username window locks that account (default 5 failures / 15 minutes).
+ * The IP window is higher (default 20 / 15 minutes) so one mistyped password on a shared NAT address
+ * does not lock every other account behind that address.
+ * A window that is already locked does not gain new entries, so the lock is not extended by retries.
+ * Failures against an already locked username still count toward the IP window until that window locks too.
  */
 @Component
 public class LoginRateLimiter {
 
     private static final DefaultRedisScript<String> INSPECT = new DefaultRedisScript<>(inspectScript(), String.class);
     private static final DefaultRedisScript<String> RECORD = new DefaultRedisScript<>(recordScript(), String.class);
+    private static final DefaultRedisScript<String> RECORD_IP = new DefaultRedisScript<>(recordIpScript(), String.class);
 
     private final StringRedisTemplate redis;
     private final Clock clock;
@@ -40,7 +44,8 @@ public class LoginRateLimiter {
                 keys(username, clientIp),
                 Long.toString(clock.millis()),
                 Long.toString(properties.window().toMillis()),
-                Integer.toString(properties.maxFailures()));
+                Integer.toString(properties.maxFailures()),
+                Integer.toString(properties.maxIpFailures()));
         return lockOf(parse(raw));
     }
 
@@ -52,8 +57,24 @@ public class LoginRateLimiter {
                 Long.toString(clock.millis()),
                 Long.toString(properties.window().toMillis()),
                 Integer.toString(properties.maxFailures()),
+                Integer.toString(properties.maxIpFailures()),
                 member,
                 member);
+        return lockOf(parse(raw));
+    }
+
+    /**
+     * Counts one more failure against the client IP only. Used when the username is already locked,
+     * so the account window does not grow, and the shared address still reaches its own limit.
+     */
+    public Optional<Lockout> recordIpFailure(String clientIp) {
+        String raw = redis.execute(
+                RECORD_IP,
+                List.of(ipKey(clientIp)),
+                Long.toString(clock.millis()),
+                Long.toString(properties.window().toMillis()),
+                Integer.toString(properties.maxIpFailures()),
+                clock.millis() + ":" + UUID.randomUUID());
         return lockOf(parse(raw));
     }
 
@@ -161,9 +182,10 @@ public class LoginRateLimiter {
                 end
                 local now_ms = tonumber(ARGV[1])
                 local window_ms = tonumber(ARGV[2])
-                local limit = tonumber(ARGV[3])
-                local u_locked, u_score, u_count = inspect(KEYS[1], now_ms, window_ms, limit)
-                local i_locked, i_score, i_count = inspect(KEYS[2], now_ms, window_ms, limit)
+                local user_limit = tonumber(ARGV[3])
+                local ip_limit = tonumber(ARGV[4])
+                local u_locked, u_score, u_count = inspect(KEYS[1], now_ms, window_ms, user_limit)
+                local i_locked, i_score, i_count = inspect(KEYS[2], now_ms, window_ms, ip_limit)
                 return u_locked .. '|' .. u_score .. '|' .. u_count .. '|' .. i_locked .. '|' .. i_score .. '|' .. i_count
                 """;
     }
@@ -203,10 +225,52 @@ public class LoginRateLimiter {
                 end
                 local now_ms = tonumber(ARGV[1])
                 local window_ms = tonumber(ARGV[2])
-                local limit = tonumber(ARGV[3])
-                local u_locked, u_score, u_count = hit(KEYS[1], now_ms, window_ms, limit, ARGV[4])
-                local i_locked, i_score, i_count = hit(KEYS[2], now_ms, window_ms, limit, ARGV[5])
+                local user_limit = tonumber(ARGV[3])
+                local ip_limit = tonumber(ARGV[4])
+                local u_locked, u_score, u_count = hit(KEYS[1], now_ms, window_ms, user_limit, ARGV[5])
+                local i_locked, i_score, i_count = hit(KEYS[2], now_ms, window_ms, ip_limit, ARGV[6])
                 return u_locked .. '|' .. u_score .. '|' .. u_count .. '|' .. i_locked .. '|' .. i_score .. '|' .. i_count
+                """;
+    }
+
+    private static String recordIpScript() {
+        return """
+                local function inspect(key, now_ms, window_ms, limit)
+                  redis.call('ZREMRANGEBYSCORE', key, '-inf', now_ms - window_ms)
+                  local count = redis.call('ZCARD', key)
+                  if count >= limit then
+                    local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+                    local score = 0
+                    if oldest ~= nil and oldest[2] ~= nil then
+                      score = tonumber(oldest[2])
+                    end
+                    return 1, score, count
+                  end
+                  return 0, 0, count
+                end
+                local function hit(key, now_ms, window_ms, limit, member)
+                  local locked, score, count = inspect(key, now_ms, window_ms, limit)
+                  if locked == 1 then
+                    return locked, score, count
+                  end
+                  redis.call('ZADD', key, now_ms, member)
+                  redis.call('PEXPIRE', key, window_ms)
+                  count = count + 1
+                  if count >= limit then
+                    local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+                    local oldest_score = now_ms
+                    if oldest ~= nil and oldest[2] ~= nil then
+                      oldest_score = tonumber(oldest[2])
+                    end
+                    return 1, oldest_score, count
+                  end
+                  return 0, 0, count
+                end
+                local now_ms = tonumber(ARGV[1])
+                local window_ms = tonumber(ARGV[2])
+                local ip_limit = tonumber(ARGV[3])
+                local locked, score, count = hit(KEYS[1], now_ms, window_ms, ip_limit, ARGV[4])
+                return '0|0|0|' .. locked .. '|' .. score .. '|' .. count
                 """;
     }
 }

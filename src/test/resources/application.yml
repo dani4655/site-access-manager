@@ -41,6 +41,7 @@ app:
     wait: 10s
   login-protection:
     max-failures: 5
+    max-ip-failures: 20
     window: 15m
 
 logging:

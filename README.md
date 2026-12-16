@@ -135,7 +135,11 @@ sequenceDiagram
 
 `mvn verify` ran `GateIdempotencyTest` with 8 identical check-ins at once. All 8 returned HTTP 200 and the same event id. The database had 1 `CHECK_IN`, 0 `DENIED`, and 1 `gate.entry` outbox row. The `idempotency.replays` counter increased by 7.
 
-Login uses a Redis sliding window per username and per client IP. The default is 5 failures inside 15 minutes (`app.login-protection.max-failures`, `app.login-protection.window`, overridable with `LOGIN_MAX_FAILURES` and `LOGIN_WINDOW`). Reaching the limit returns HTTP 429 with `Retry-After` and writes an audit row `LOGIN_LOCKED`. Attempts during the lock do not add another failure, so the window is not pushed forward by someone who keeps trying. A correct password during the lock is still 429 and does not clear the counters. A successful login before the limit deletes both the username window and that client's IP window. In the same `mvn verify` run, 4 failures then a successful login left the next failure at HTTP 401, and the lockout case returned `Retry-After: 900` with 2 `LOGIN_LOCKED` audit rows.
+Login uses two Redis sliding windows that do not share a threshold. The username window locks that account after 5 failures in 15 minutes (`app.login-protection.max-failures`, `LOGIN_MAX_FAILURES`). The client-IP window locks the address after 20 failures in the same 15 minutes (`app.login-protection.max-ip-failures`, `LOGIN_MAX_IP_FAILURES`). The window length is `app.login-protection.window` (`LOGIN_WINDOW`).
+
+Guard tablets at a site often sit behind one NAT address. If the IP limit were also 5, one guard mistyping a password would lock every other guard on that address. The higher IP limit keeps a single bad username from taking the booth offline, and still stops a sustained burst of failures from that address. Failures against a username that is already locked keep counting toward the IP window until the address itself locks. A window that is already at its limit does not gain another entry, so retries do not push the lock forward. A correct password for a locked username is still HTTP 429 and does not clear that username. A successful login deletes that username's window and the client IP window. Reaching either limit returns HTTP 429 with `Retry-After` and writes an audit row `LOGIN_LOCKED`.
+
+`mvn verify` ran 45 tests with 0 failures. `LoginProtectionTest` printed `userFailures=5 ipFailures=20 otherUserAfterUserLimit=200 otherUserAfterIpLimit=429 retryAfter=900`. In that same run the lockout case returned `Retry-After: 900` with 2 `LOGIN_LOCKED` audit rows, and `auth.login.lockouts` increased by 2.0. Four failures then a successful login left the next failure at HTTP 401.
 
 ### Fail-open when Redis is down
 
@@ -180,7 +184,7 @@ HTTP 200:
     "zoneCode": "PRODUCTION",
     "eventType": "CHECK_IN",
     "gateName": "Gate A",
-    "occurredAt": "2026-12-16T07:26:23.326617652Z",
+    "occurredAt": "2026-12-16T07:34:53.272159654Z",
     "denialReason": null,
     "note": null
   }
@@ -205,7 +209,7 @@ The same request again returned the same bytes, including `"id": 5`. `TTL idempo
 }
 ```
 
-Five logins as `no-such-user` with a wrong password: the first four were HTTP 401, and the fifth was HTTP 429 with `Retry-After: 900` and this body:
+Five logins as `no-such-user` with a wrong password, all from this process's client IP: the first four were HTTP 401, and the fifth was HTTP 429 with `Retry-After: 900` and this body:
 
 ```json
 {
@@ -219,10 +223,10 @@ Five logins as `no-such-user` with a wrong password: the first four were HTTP 40
 }
 ```
 
-A following login as `manager` with the correct demo password, from the same client IP, was also HTTP 429 with `Retry-After: 900`. The IP window was already full. After those two locked calls, the counters were:
+That fifth failure locks the username. It does not lock the address. The next call, `manager` with the correct demo password from the same IP, returned HTTP 200 (`tokenType` `Bearer`, `expiresInSeconds` 7200, `username` `manager`, `role` `SECURITY_MANAGER`). A successful login clears the IP window, and `no-such-user` stays locked. Twenty further failures as `no-such-user` from that same IP were each HTTP 429 with `Retry-After: 900`. Those attempts still count toward the IP limit. After those 20, `host` with the correct demo password from the same IP was HTTP 429 with `Retry-After: 900` and `code` `LOGIN_LOCKED`. After that sequence the counters were:
 
 - `idempotency.replays` COUNT `1.0` (tag `operation=check-in`)
-- `auth.login.lockouts` COUNT `2.0` (tags `username+ip` and `ip`)
+- `auth.login.lockouts` COUNT `22.0` (tag `scope=username` was `20.0`, `scope=username+ip` was `1.0`, `scope=ip` was `1.0`)
 - `GET /actuator/metrics/redis.fallbacks` returned HTTP 404 with an empty body, because Redis was up and the counter had not been incremented
 
 ## Domain
@@ -409,7 +413,7 @@ Docker must be running. Integration tests start PostgreSQL 16 and Redis 7 with T
 - `KafkaDisabledTest` checks that the default test profile starts with no Kafka client and that a permit request still writes a pending outbox row.
 - `ConcurrentPermitApprovalTest` approves one requested permit from two threads. One call returns 200, the other returns 409, the permit is `APPROVED`, and there is one `permit.approved` outbox row.
 - `GateIdempotencyTest` sends the same check-in from 8 threads with one `Idempotency-Key`. In `mvn verify` that was 8 HTTP 200 responses, 1 `CHECK_IN`, 1 `gate.entry` outbox row, and 7 replays. It also covers a reused key with a different body, a missing key, and one idempotent check-out.
-- `LoginProtectionTest` locks a username and an IP after 5 failures, checks `Retry-After`, writes `LOGIN_LOCKED`, and checks that a successful login clears the window.
+- `LoginProtectionTest` locks a username after 5 failures, checks `Retry-After`, writes `LOGIN_LOCKED`, and checks that a successful login clears the window. Five failures on one username from an IP do not block a correct login for a different user on that IP. Twenty failures from that IP do.
 - `RedisDownFailOpenTest` admits a visitor while Redis is unreachable and shows that the duplicate is executed rather than replayed.
 
 ## Continuous integration
@@ -465,7 +469,7 @@ A later approval, after the first has committed, is still rejected by the status
 - **One person, one entry.** Check-in and check-out lock the person row. Two guards cannot both record an entry.
 - **Publish after commit.** Gate and permit facts are written to `outbox_event` in the same transaction as the domain change. The relay is the only thing that talks to Kafka, and it can be left off. See [Why outbox?](#why-outbox).
 - **Idempotency is optional and fail-open.** An `Idempotency-Key` collapses a retry into the stored gate response. A missing key behaves as before. If Redis is down, the gate still decides. See [Idempotency and brute-force protection](#idempotency-and-brute-force-protection).
-- **Login failures are counted per username and per IP.** Five failures in 15 minutes lock that key until the oldest failure ages out. A successful login before the lock clears both windows. If Redis is down, login still works and the limiter is skipped.
+- **Login failures are counted per username and, separately, per IP.** Five failures in 15 minutes lock that username. Twenty failures in 15 minutes lock the client IP. Guard tablets often share one NAT address, so one mistyped username must not lock every guard behind it. A successful login before either lock clears that username and the IP window. If Redis is down, login still works and the limiter is skipped.
 - **Document ids are operational PII.** Guards need them to match a passport or company badge. They are not encrypted here. A production deployment should encrypt that column, limit who can read it, and set a retention period. That work is not done in this repo.
 
 ## Layout

@@ -81,6 +81,40 @@ class LoginProtectionTest extends AbstractIntegrationTest {
                 + " statusAfterSuccess=" + afterReset.getResponse().getStatus());
     }
 
+    @Test
+    void fiveFailuresOnOneUsernameDoNotLockAnotherUserFromTheSameIp() throws Exception {
+        World world = newWorld();
+        String userA = "guard-" + world.suffix;
+        String userB = "manager-" + world.suffix;
+        String ip = ip(world.suffix, 15);
+        int userMax = protection.maxFailures();
+        int ipMax = protection.maxIpFailures();
+        assertThat(ipMax).isGreaterThan(userMax);
+
+        for (int attempt = 0; attempt < userMax - 1; attempt++) {
+            attemptLogin(userA, "wrong-password", ip).andExpect(status().isUnauthorized());
+        }
+        attemptLogin(userA, "wrong-password", ip).andExpect(status().isTooManyRequests());
+
+        MvcResult otherUser = attemptLogin(userB, PASSWORD, ip).andExpect(status().isOk()).andReturn();
+
+        for (int attempt = 0; attempt < ipMax; attempt++) {
+            attemptLogin(userA, "wrong-password", ip).andExpect(status().isTooManyRequests());
+        }
+        MvcResult blocked = attemptLogin(userB, PASSWORD, ip)
+                .andExpect(status().isTooManyRequests())
+                .andExpect(header().exists("Retry-After"))
+                .andExpect(jsonPath("$.code").value("LOGIN_LOCKED"))
+                .andReturn();
+        int retryAfter = Integer.parseInt(blocked.getResponse().getHeader("Retry-After"));
+        System.out.println("ip-threshold measured userFailures=" + userMax
+                + " ipFailures=" + ipMax
+                + " otherUserAfterUserLimit=" + otherUser.getResponse().getStatus()
+                + " otherUserAfterIpLimit=" + blocked.getResponse().getStatus()
+                + " retryAfter=" + retryAfter);
+        assertThat(retryAfter).isBetween(14 * 60, (int) protection.window().toSeconds());
+    }
+
     private org.springframework.test.web.servlet.ResultActions attemptLogin(String username, String password, String ip)
             throws Exception {
         return mockMvc.perform(post("/api/v1/auth/login")

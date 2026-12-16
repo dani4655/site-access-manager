@@ -92,4 +92,5 @@ app:
     wait: 10s
   login-protection:
     max-failures: ${LOGIN_MAX_FAILURES:5}
+    max-ip-failures: ${LOGIN_MAX_IP_FAILURES:20}
     window: ${LOGIN_WINDOW:15m}

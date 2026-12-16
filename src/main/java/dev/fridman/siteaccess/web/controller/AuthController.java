@@ -25,7 +25,7 @@ public class AuthController {
     private final AuthService authService;
     private final UserAdminService users;
 
-    @Operation(summary = "Exchange a username and password for a JWT. Repeated failures lock the username and the client IP.", security = {})
+    @Operation(summary = "Exchange a username and password for a JWT. The username locks after 5 failures in 15 minutes. The client IP locks after 20, so one account on a shared address does not lock the others.", security = {})
     @PostMapping("/auth/login")
     public LoginResponse login(@Valid @RequestBody LoginRequest request, HttpServletRequest httpRequest) {
         return authService.login(request, httpRequest.getRemoteAddr());

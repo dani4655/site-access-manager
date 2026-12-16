@@ -45,7 +45,7 @@ public class AuthService {
         try {
             Optional<Lockout> active = limiter.currentLock(username, ip);
             if (active.isPresent()) {
-                rejectLocked(username, ip, active.get());
+                rejectLocked(username, ip, countIpWhileUsernameIsLocked(ip, active.get()));
             }
         } catch (RuntimeException exception) {
             if (!RedisFailures.isRedis(exception)) {
@@ -92,6 +92,21 @@ public class AuthService {
             log.warn("Redis unavailable; a successful login could not clear the failure window", exception);
             metrics.redisFallback("login");
         }
+    }
+
+    /**
+     * A locked username stays locked without growing that account's window.
+     * The same attempt still counts toward the higher IP limit, until the address itself is locked.
+     */
+    private Lockout countIpWhileUsernameIsLocked(String ip, Lockout lock) {
+        if (lock.scope().contains("ip")) {
+            return lock;
+        }
+        Optional<Lockout> ipLock = limiter.recordIpFailure(ip);
+        if (ipLock.isEmpty()) {
+            return lock;
+        }
+        return new Lockout("username+ip", Math.max(lock.retryAfterSeconds(), ipLock.get().retryAfterSeconds()));
     }
 
     private void recordFailedAttempt(String username, String ip) {
