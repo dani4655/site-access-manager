@@ -19,6 +19,7 @@ The demo site, Helios Fabrication Campus, is fictional. The rules are the ones I
 - Gate check-in and check-out. A refused entry is stored as `DENIED`, not thrown away as an HTTP error.
 - Live roster of who is on site, permits expiring soon, and a daily gate-activity report in the site's timezone.
 - JWT authentication and four roles. Every decision is appended to an audit log.
+- Optional `Idempotency-Key` on check-in and check-out, and a Redis sliding window that temporarily locks login after repeated failures.
 
 ## Architecture
 
@@ -32,11 +33,13 @@ flowchart TB
   audit[Audit log]
   outbox[(outbox_event)]
   db[(PostgreSQL)]
+  redis[(Redis 7)]
   relay[Outbox relay]
   kafka[Kafka KRaft]
   topics[site.gate-events and site.permit-events]
 
   callers --> security --> api --> services
+  api --> redis
   services --> policy
   services --> audit
   services --> db
@@ -100,6 +103,132 @@ sequenceDiagram
 
 Gauges `outbox.pending` and `outbox.lag` are on the Actuator metrics endpoint. Pending is the number of rows still waiting. Lag is the age, in seconds, of the oldest of those rows, or zero when the outbox is empty.
 
+## Idempotency and brute-force protection
+
+A guard's terminal retries a check-in when the network blinks. Without a key, the second call is a second gate decision: the person is already inside, so the API stores `DENIED` / `ALREADY_ON_SITE`. With an `Idempotency-Key` header, the first request claims the key in Redis with `SET NX` and stores the response for 24 hours. The retry returns that stored response and does not write another `gate_event` or another outbox row. The same key with a different body returns HTTP 422 `IDEMPOTENCY_KEY_REUSED`. Omitting the header leaves the original behaviour, and that path does not call Redis. `CheckInStatementCountTest` still passes, so an admitted check-in without the header is still 9 prepared statements.
+
+Check-in and check-out each have their own key space (`idempo:v1:check-in:` and `idempo:v1:check-out:`). A 401, 403, or 5xx releases the claim so the client can try again. Two concurrent calls with the same key and the same body: one claim wins and runs the gate; the other waits for the stored response.
+
+```mermaid
+sequenceDiagram
+  participant Guard
+  participant API
+  participant Redis
+  participant DB as PostgreSQL
+  Guard->>API: POST check-in with Idempotency-Key
+  API->>Redis: SET key NX with the request hash, TTL 24h
+  alt This caller claimed the key
+    API->>DB: One gate_event and one outbox row
+    API->>Redis: Store the hash and the response
+    API-->>Guard: 200 CHECKED_IN
+  else Same key and same body
+    API->>Redis: Read the stored response
+    API-->>Guard: Replay, no second write
+  else Same key and a different body
+    API-->>Guard: 422 IDEMPOTENCY_KEY_REUSED
+  else Redis is down
+    API->>DB: Run the gate anyway
+    Note over API: Log a warning and increment redis.fallbacks
+    API-->>Guard: The normal gate response
+  end
+```
+
+`mvn verify` ran `GateIdempotencyTest` with 8 identical check-ins at once. All 8 returned HTTP 200 and the same event id. The database had 1 `CHECK_IN`, 0 `DENIED`, and 1 `gate.entry` outbox row. The `idempotency.replays` counter increased by 7.
+
+Login uses two Redis sliding windows that do not share a threshold. The username window locks that account after 5 failures in 15 minutes (`app.login-protection.max-failures`, `LOGIN_MAX_FAILURES`). The client-IP window locks the address after 20 failures in the same 15 minutes (`app.login-protection.max-ip-failures`, `LOGIN_MAX_IP_FAILURES`). The window length is `app.login-protection.window` (`LOGIN_WINDOW`).
+
+Guard tablets at a site often sit behind one NAT address. If the IP limit were also 5, one guard mistyping a password would lock every other guard on that address. The higher IP limit keeps a single bad username from taking the booth offline, and still stops a sustained burst of failures from that address. Failures against a username that is already locked keep counting toward the IP window until the address itself locks. A window that is already at its limit does not gain another entry, so retries do not push the lock forward. A correct password for a locked username is still HTTP 429 and does not clear that username. A successful login deletes that username's window and the client IP window. Reaching either limit returns HTTP 429 with `Retry-After` and writes an audit row `LOGIN_LOCKED`.
+
+`mvn verify` ran 45 tests with 0 failures. `LoginProtectionTest` printed `userFailures=5 ipFailures=20 otherUserAfterUserLimit=200 otherUserAfterIpLimit=429 retryAfter=900`. In that same run the lockout case returned `Retry-After: 900` with 2 `LOGIN_LOCKED` audit rows, and `auth.login.lockouts` increased by 2.0. Four failures then a successful login left the next failure at HTTP 401.
+
+### Fail-open when Redis is down
+
+The gate has to keep admitting and releasing people when the cache is unavailable. If a Redis command fails, check-in and check-out proceed, a warning is logged, and `redis.fallbacks` increments. The same is true for login: a cache outage must not lock the booth out of the API, so the limiter is skipped and the fallback counter increments. While Redis is down, duplicate check-ins are not collapsed and failed passwords are not counted. That is the trade-off. Refusing the gate because the cache is down would stop entry and exit for a component that does not decide whether the permit is valid.
+
+`/actuator/health` does not include Redis. A cache outage must not fail the health check and pull the API out of service. The outage shows up in the log and in `redis.fallbacks`.
+
+`RedisDownFailOpenTest` pointed the API at `127.0.0.1:1`. The first check-in that carried an `Idempotency-Key` returned `CHECKED_IN`. The second identical call returned `DENIED` with `ALREADY_ON_SITE`: it ran for real, because nothing had been stored. That was 1 `CHECK_IN`, 1 `DENIED`, and the check-in fallback counter increased by 2.
+
+### Curl demo
+
+These calls were made against a local process with `SPRING_PROFILES_ACTIVE=demo`, PostgreSQL 16, and Redis 7 on localhost. This repository has not been deployed. The permit `PRM-2026-10004` is the fictional campus seed.
+
+```bash
+TOKEN=$(curl -sS -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username":"guard","password":"Demo#Access1"}' | jq -r .accessToken)
+
+curl -sS -X POST http://localhost:8080/api/v1/gates/check-in \
+  -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-check-in-lina-1' \
+  -d '{"permitReference":"PRM-2026-10004","gateName":"Gate A","zoneId":2}'
+```
+
+HTTP 200:
+
+```json
+{
+  "outcome": "CHECKED_IN",
+  "reasonCode": null,
+  "message": "Entry allowed",
+  "warnings": [],
+  "event": {
+    "id": 5,
+    "siteId": 1,
+    "personId": 7,
+    "personName": "Lina Farouk",
+    "permitId": 4,
+    "permitReference": "PRM-2026-10004",
+    "zoneId": 2,
+    "zoneCode": "PRODUCTION",
+    "eventType": "CHECK_IN",
+    "gateName": "Gate A",
+    "occurredAt": "2026-12-16T07:34:53.272159654Z",
+    "denialReason": null,
+    "note": null
+  }
+}
+```
+
+The same request again returned the same bytes, including `"id": 5`. `TTL idempo:v1:check-in:demo-check-in-lina-1` was `86400` seconds. Sending the same key with `"gateName":"Gate B"` returned HTTP 422:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Business rule violation",
+  "status": 422,
+  "detail": "IDEMPOTENCY_KEY_REUSED: This Idempotency-Key was already used with a different request body",
+  "path": "/api/v1/gates/check-in",
+  "blockers": [
+    {
+      "message": "This Idempotency-Key was already used with a different request body",
+      "code": "IDEMPOTENCY_KEY_REUSED"
+    }
+  ]
+}
+```
+
+Five logins as `no-such-user` with a wrong password, all from this process's client IP: the first four were HTTP 401, and the fifth was HTTP 429 with `Retry-After: 900` and this body:
+
+```json
+{
+  "type": "about:blank",
+  "title": "Too many requests",
+  "status": 429,
+  "detail": "Login is temporarily locked",
+  "instance": "/api/v1/auth/login",
+  "path": "/api/v1/auth/login",
+  "code": "LOGIN_LOCKED"
+}
+```
+
+That fifth failure locks the username. It does not lock the address. The next call, `manager` with the correct demo password from the same IP, returned HTTP 200 (`tokenType` `Bearer`, `expiresInSeconds` 7200, `username` `manager`, `role` `SECURITY_MANAGER`). A successful login clears the IP window, and `no-such-user` stays locked. Twenty further failures as `no-such-user` from that same IP were each HTTP 429 with `Retry-After: 900`. Those attempts still count toward the IP limit. After those 20, `host` with the correct demo password from the same IP was HTTP 429 with `Retry-After: 900` and `code` `LOGIN_LOCKED`. After that sequence the counters were:
+
+- `idempotency.replays` COUNT `1.0` (tag `operation=check-in`)
+- `auth.login.lockouts` COUNT `22.0` (tag `scope=username` was `20.0`, `scope=username+ip` was `1.0`, `scope=ip` was `1.0`)
+- `GET /actuator/metrics/redis.fallbacks` returned HTTP 404 with an empty body, because Redis was up and the counter had not been incremented
+
 ## Domain
 
 ```mermaid
@@ -147,11 +276,11 @@ At the gate the same training and deny checks run again, because a certificate c
 
 ## Stack
 
-Java 21, Spring Boot 3.5, Spring Security (JWT, stateless), Spring Data JPA, Bean Validation, Flyway, PostgreSQL 16, spring-kafka, Kafka 3.9 in KRaft mode, springdoc OpenAPI, Micrometer, JUnit 5, Testcontainers, Docker, GitHub Actions, Terraform (ECS Fargate and RDS).
+Java 21, Spring Boot 3.5, Spring Security (JWT, stateless), Spring Data JPA, Spring Data Redis, Bean Validation, Flyway, PostgreSQL 16, Redis 7, spring-kafka, Kafka 3.9 in KRaft mode, springdoc OpenAPI, Micrometer, JUnit 5, Testcontainers, Docker, GitHub Actions, Terraform (ECS Fargate and RDS).
 
 ## Run the demo
 
-Docker is the shortest path. It starts PostgreSQL and a single-node Kafka broker in KRaft mode (no ZooKeeper), applies the schema, and loads the Helios campus. The app container sets `APP_KAFKA_ENABLED=true` and points the relay at `kafka:19092` on the compose network.
+Docker is the shortest path. It starts PostgreSQL, Redis 7, and a single-node Kafka broker in KRaft mode (no ZooKeeper), applies the schema, and loads the Helios campus. The app container sets `APP_KAFKA_ENABLED=true`, points the relay at `kafka:19092`, and points Redis at `redis:6379` on the compose network.
 
 ```bash
 docker compose up --build
@@ -169,7 +298,7 @@ Topics `site.gate-events` and `site.permit-events` appear when the relay publish
 The process does not need a broker. Outside compose the flag defaults to false, which is how the tests and `mvn spring-boot:run` behave. To start only PostgreSQL and the API from compose, with publishing left off:
 
 ```bash
-APP_KAFKA_ENABLED=false docker compose up --build postgres app
+APP_KAFKA_ENABLED=false docker compose up --build postgres redis app
 ```
 
 Rows still land in `outbox_event`. A later start with the flag on drains them. `docker compose down -v` drops the database so the next start loads a fresh campus. Kafka's log directory is not a named volume, so it is empty on the next start as well.
@@ -185,7 +314,7 @@ Every demo account uses the password `Demo#Access1`.
 
 ### Without Docker
 
-Use JDK 21, Maven, and a local PostgreSQL database named `siteaccess`.
+Use JDK 21, Maven, a local PostgreSQL database named `siteaccess`, and Redis 7 on `localhost:6379`. If Redis is not running, check-in, check-out, and login still answer; idempotency and the login limiter fail open. See [Fail-open when Redis is down](#fail-open-when-redis-is-down).
 
 ```bash
 export SPRING_PROFILES_ACTIVE=demo
@@ -272,7 +401,7 @@ Send times as ISO-8601 instants (`2026-12-07T08:00:00Z`). Errors use `applicatio
 mvn verify
 ```
 
-Docker must be running. Integration tests start PostgreSQL 16 with Testcontainers and share one container.
+Docker must be running. Integration tests start PostgreSQL 16 and Redis 7 with Testcontainers and share those containers. `RedisDownFailOpenTest` uses the same PostgreSQL container and points Redis at a closed port.
 
 - `AccessPolicyTest` covers training dates in the site timezone, restricted zones, deny versus watch, and the gate refusals.
 - `PermitLifecycleTest` files a clean-room visit, blocks approval until both certificates exist, records the blocked attempt, and checks host scope.
@@ -283,14 +412,17 @@ Docker must be running. Integration tests start PostgreSQL 16 with Testcontainer
 - `OutboxRelayIntegrationTest` starts Kafka with Testcontainers. A committed check-in arrives on `site.gate-events` with the same `eventId` in the body and the header. A check-in whose transaction is rolled back leaves no gate row and nothing on the topic. A publish that throws is retried, and the original row is the one that lands on the topic.
 - `KafkaDisabledTest` checks that the default test profile starts with no Kafka client and that a permit request still writes a pending outbox row.
 - `ConcurrentPermitApprovalTest` approves one requested permit from two threads. One call returns 200, the other returns 409, the permit is `APPROVED`, and there is one `permit.approved` outbox row.
+- `GateIdempotencyTest` sends the same check-in from 8 threads with one `Idempotency-Key`. In `mvn verify` that was 8 HTTP 200 responses, 1 `CHECK_IN`, 1 `gate.entry` outbox row, and 7 replays. It also covers a reused key with a different body, a missing key, and one idempotent check-out.
+- `LoginProtectionTest` locks a username after 5 failures, checks `Retry-After`, writes `LOGIN_LOCKED`, and checks that a successful login clears the window. Five failures on one username from an IP do not block a correct login for a different user on that IP. Twenty failures from that IP do.
+- `RedisDownFailOpenTest` admits a visitor while Redis is unreachable and shows that the duplicate is executed rather than replayed.
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs `mvn verify` and a short morning-rush k6 smoke (`perf-smoke`) on every push and pull request. `docker build` runs after the tests pass. The image is built and not pushed. There is no registry credential in this repository.
+`.github/workflows/ci.yml` runs `mvn verify` and a short morning-rush k6 smoke (`perf-smoke`) on every push and pull request. The smoke job starts PostgreSQL 16 and Redis 7. `docker build` runs after the tests pass. The image is built and not pushed. There is no registry credential in this repository.
 
 ## Deploying to AWS
 
-This stack has not been deployed. There are no cloud credentials in the repo, and nothing here is live. The ECS task does not set `APP_KAFKA_ENABLED`, and the Terraform sketch does not include a Kafka cluster. With the flag off, the API still commits gate and permit changes and leaves them in `outbox_event`.
+This stack has not been deployed. There are no cloud credentials in the repo, and nothing here is live. The ECS task does not set `APP_KAFKA_ENABLED`, and the Terraform sketch does not include a Kafka cluster or Redis. With the Kafka flag off, the API still commits gate and permit changes and leaves them in `outbox_event`. With Redis unset, check-in, check-out, and login still answer; idempotency and the login limiter fail open. `/actuator/health` does not depend on Redis, which is the path the load balancer in the sketch already uses.
 
 `infra/terraform` is a starting point for a real account:
 
@@ -336,6 +468,8 @@ A later approval, after the first has committed, is still rejected by the status
 - **One clock.** Expiry and "is this permit valid now" use an injected `Clock`. The expiry job marks due permits; check-in also expires the permit it is holding so a guard is not admitted on a visit that ended a minute ago.
 - **One person, one entry.** Check-in and check-out lock the person row. Two guards cannot both record an entry.
 - **Publish after commit.** Gate and permit facts are written to `outbox_event` in the same transaction as the domain change. The relay is the only thing that talks to Kafka, and it can be left off. See [Why outbox?](#why-outbox).
+- **Idempotency is optional and fail-open.** An `Idempotency-Key` collapses a retry into the stored gate response. A missing key behaves as before. If Redis is down, the gate still decides. See [Idempotency and brute-force protection](#idempotency-and-brute-force-protection).
+- **Login failures are counted per username and, separately, per IP.** Five failures in 15 minutes lock that username. Twenty failures in 15 minutes lock the client IP. Guard tablets often share one NAT address, so one mistyped username must not lock every guard behind it. A successful login before either lock clears that username and the IP window. If Redis is down, login still works and the limiter is skipped.
 - **Document ids are operational PII.** Guards need them to match a passport or company badge. They are not encrypted here. A production deployment should encrypt that column, limit who can read it, and set a retention period. That work is not done in this repo.
 
 ## Layout

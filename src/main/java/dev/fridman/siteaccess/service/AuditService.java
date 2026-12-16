@@ -1,9 +1,11 @@
 package dev.fridman.siteaccess.service;
 
+import dev.fridman.siteaccess.domain.AuditActions;
 import dev.fridman.siteaccess.domain.AuditLog;
 import dev.fridman.siteaccess.domain.Site;
 import dev.fridman.siteaccess.domain.UserAccount;
 import dev.fridman.siteaccess.repository.AuditLogRepository;
+import dev.fridman.siteaccess.repository.UserAccountRepository;
 import java.time.Clock;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -17,6 +19,7 @@ public class AuditService {
     private static final int DETAIL_LIMIT = 1000;
 
     private final AuditLogRepository repository;
+    private final UserAccountRepository users;
     private final Clock clock;
 
     @Transactional
@@ -30,6 +33,13 @@ public class AuditService {
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void recordCommitted(UserAccount actor, String action, String entityType, String entityId, Site site, String detail) {
         save(actor, action, entityType, entityId, site, detail);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    public void recordLoginLocked(String username, String detail) {
+        UserAccount actor = users.findByUsername(username).orElse(null);
+        String entityId = username.length() <= 64 ? username : username.substring(0, 64);
+        save(actor, AuditActions.LOGIN_LOCKED, AuditActions.USER, entityId, null, detail);
     }
 
     private void save(UserAccount actor, String action, String entityType, String entityId, Site site, String detail) {

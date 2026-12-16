@@ -18,6 +18,7 @@ public final class AuditActions {
     public static final String SITE_CREATED = "SITE_CREATED";
     public static final String ZONE_CREATED = "ZONE_CREATED";
     public static final String USER_CREATED = "USER_CREATED";
+    public static final String LOGIN_LOCKED = "LOGIN_LOCKED";
 
     public static final String PERMIT = "PERMIT";
     public static final String GATE_EVENT = "GATE_EVENT";
