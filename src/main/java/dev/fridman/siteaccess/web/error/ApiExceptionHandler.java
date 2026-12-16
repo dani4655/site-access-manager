@@ -4,6 +4,8 @@ import dev.fridman.siteaccess.domain.BusinessRuleException;
 import dev.fridman.siteaccess.domain.ConflictException;
 import dev.fridman.siteaccess.domain.NotFoundException;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
@@ -85,6 +87,19 @@ public class ApiExceptionHandler {
                 ? "You do not have access to this operation"
                 : exception.getMessage();
         return ApiErrors.of(HttpStatus.FORBIDDEN, "Forbidden", detail, request.getRequestURI());
+    }
+
+    @ExceptionHandler(LoginLockedException.class)
+    ResponseEntity<ProblemDetail> locked(LoginLockedException exception, HttpServletRequest request) {
+        ProblemDetail problem = ApiErrors.of(
+                HttpStatus.TOO_MANY_REQUESTS,
+                "Too many requests",
+                "Login is temporarily locked",
+                request.getRequestURI());
+        problem.setProperty("code", "LOGIN_LOCKED");
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(HttpHeaders.RETRY_AFTER, Long.toString(exception.retryAfterSeconds()))
+                .body(problem);
     }
 
     @ExceptionHandler(AuthenticationException.class)

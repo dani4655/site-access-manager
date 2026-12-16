@@ -6,7 +6,11 @@ import dev.fridman.siteaccess.web.dto.GateDtos.CheckOutRequest;
 import dev.fridman.siteaccess.web.dto.GateDtos.GateActivityReport;
 import dev.fridman.siteaccess.web.dto.GateDtos.GateResult;
 import dev.fridman.siteaccess.web.dto.GateDtos.OnSiteResponse;
+import dev.fridman.siteaccess.web.GateIdempotencyFilter;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.Parameters;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import java.time.LocalDate;
@@ -28,13 +32,27 @@ public class GateController {
 
     private final GateService gate;
 
-    @Operation(summary = "Admit a permit holder. A refusal is stored as a DENIED gate event and returned with outcome DENIED")
+    @Operation(summary = "Admit a permit holder. A refusal is stored as a DENIED gate event and returned with outcome DENIED. An optional Idempotency-Key replays the stored response for 24 hours.")
+    @Parameters({
+        @Parameter(
+                name = GateIdempotencyFilter.HEADER,
+                in = ParameterIn.HEADER,
+                required = false,
+                description = "When present, the same key and body replay the stored response for 24 hours. The same key with a different body returns 422 IDEMPOTENCY_KEY_REUSED. Omit the header for the original check-in behaviour.")
+    })
     @PostMapping("/api/v1/gates/check-in")
     public GateResult checkIn(@Valid @RequestBody CheckInRequest request) {
         return gate.checkIn(request);
     }
 
-    @Operation(summary = "Record an exit. Allowed even when the permit has expired or been revoked")
+    @Operation(summary = "Record an exit. Allowed even when the permit has expired or been revoked. An optional Idempotency-Key replays the stored response for 24 hours.")
+    @Parameters({
+        @Parameter(
+                name = GateIdempotencyFilter.HEADER,
+                in = ParameterIn.HEADER,
+                required = false,
+                description = "When present, the same key and body replay the stored response for 24 hours. The same key with a different body returns 422 IDEMPOTENCY_KEY_REUSED. Omit the header for the original check-out behaviour.")
+    })
     @PostMapping("/api/v1/gates/check-out")
     public GateResult checkOut(@Valid @RequestBody CheckOutRequest request) {
         return gate.checkOut(request);

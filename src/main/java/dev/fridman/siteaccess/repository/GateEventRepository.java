@@ -11,6 +11,8 @@ import org.springframework.data.repository.query.Param;
 
 public interface GateEventRepository extends JpaRepository<GateEvent, Long> {
 
+    long countByPerson_IdAndEventType(Long personId, GateEventType eventType);
+
     /**
      * Event types are literals so PostgreSQL can use the partial movement index.
      * A bind-parameter {@code IN} list does not imply that index predicate.
