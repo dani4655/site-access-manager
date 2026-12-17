@@ -1,5 +1,7 @@
 package dev.fridman.siteaccess.service;
 
+import dev.fridman.siteaccess.audit.AuditCanonicalSerializer;
+import dev.fridman.siteaccess.audit.AuditChainAppender;
 import dev.fridman.siteaccess.domain.AuditActions;
 import dev.fridman.siteaccess.domain.AuditLog;
 import dev.fridman.siteaccess.domain.Site;
@@ -20,6 +22,7 @@ public class AuditService {
 
     private final AuditLogRepository repository;
     private final UserAccountRepository users;
+    private final AuditChainAppender chain;
     private final Clock clock;
 
     @Transactional
@@ -44,13 +47,14 @@ public class AuditService {
 
     private void save(UserAccount actor, String action, String entityType, String entityId, Site site, String detail) {
         AuditLog log = new AuditLog();
-        log.setOccurredAt(clock.instant());
+        log.setOccurredAt(AuditCanonicalSerializer.micros(clock.instant()));
         log.setActor(actor);
         log.setAction(action);
         log.setEntityType(entityType);
         log.setEntityId(entityId);
         log.setSite(site);
         log.setDetail(truncate(detail));
+        chain.stamp(log);
         repository.save(log);
     }
 

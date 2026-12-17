@@ -25,6 +25,15 @@ public class AuditLog {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Column(name = "seq", nullable = false, unique = true, updatable = false)
+    private Long seq;
+
+    @Column(name = "prev_hash", nullable = false, length = 64, updatable = false)
+    private String prevHash;
+
+    @Column(name = "entry_hash", nullable = false, length = 64, unique = true, updatable = false)
+    private String entryHash;
+
     @Column(name = "occurred_at", nullable = false)
     private Instant occurredAt;
 
