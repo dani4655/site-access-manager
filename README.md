@@ -72,6 +72,8 @@ sequenceDiagram
 
 These figures are a local k6 benchmark on synthetic data (30 VUs, 4,000 iterations, PostgreSQL 16), not a production deployment. Check-in p50 went from 403.7 ms to 102.8 ms, p95 from 1,028.6 ms to 209.3 ms, and p99 from 1,521.5 ms to 299.3 ms. Throughput went from 36.81 to 146.37 check-ins/s, with 0 HTTP errors. Each admitted check-in is 9 queries, locked by `CheckInStatementCountTest`. The live-roster plan went from 209.662 ms to 16.831 ms. The runs, the plans, and the statement counts are in [docs/performance.md](docs/performance.md).
 
+A separate pair of runs on 2026-12-17, on this VM, measured the hash chain against the build from `main` before it. Same script, 30 VUs, 4,000 iterations, 3,200 admitted check-ins, 0 HTTP errors. Check-in p50 went from 139.5661975 ms to 168.2257105 ms (+28.659513 ms) and p95 from 263.78546504999997 ms to 320.00134259999993 ms (+56.21587754999996 ms). Admitted throughput went from 133.1282237883445 / s to 129.48911019191274 / s. Hibernate still counts 9 statements; the lock and the head read are extra JDBC round trips. The raw k6 fields are in [docs/performance.md](docs/performance.md#audit-hash-chain).
+
 The roster N+1 of 1,603 statements and the expiring-permit read of 881 statements were starving the Hikari pool. Set-based reads, the indexes in `V4__read_path_indexes.sql`, and a Hikari pool of 20 fixed that.
 
 ```bash
@@ -139,7 +141,7 @@ Login uses two Redis sliding windows that do not share a threshold. The username
 
 Guard tablets at a site often sit behind one NAT address. If the IP limit were also 5, one guard mistyping a password would lock every other guard on that address. The higher IP limit keeps a single bad username from taking the booth offline, and still stops a sustained burst of failures from that address. Failures against a username that is already locked keep counting toward the IP window until the address itself locks. A window that is already at its limit does not gain another entry, so retries do not push the lock forward. A correct password for a locked username is still HTTP 429 and does not clear that username. A successful login deletes that username's window and the client IP window. Reaching either limit returns HTTP 429 with `Retry-After` and writes an audit row `LOGIN_LOCKED`.
 
-`mvn verify` ran 45 tests with 0 failures. `LoginProtectionTest` printed `userFailures=5 ipFailures=20 otherUserAfterUserLimit=200 otherUserAfterIpLimit=429 retryAfter=900`. In that same run the lockout case returned `Retry-After: 900` with 2 `LOGIN_LOCKED` audit rows, and `auth.login.lockouts` increased by 2.0. Four failures then a successful login left the next failure at HTTP 401.
+`mvn verify` on 2026-12-17 ran 59 tests, 0 failures, 0 errors, 0 skipped. `LoginProtectionTest` printed `userFailures=5 ipFailures=20 otherUserAfterUserLimit=200 otherUserAfterIpLimit=429 retryAfter=900`. In that same run the lockout case returned `Retry-After: 900` with 2 `LOGIN_LOCKED` audit rows, and `auth.login.lockouts` increased by 2.0. Four failures then a successful login left the next failure at HTTP 401.
 
 ### Fail-open when Redis is down
 
@@ -228,6 +230,14 @@ That fifth failure locks the username. It does not lock the address. The next ca
 - `idempotency.replays` COUNT `1.0` (tag `operation=check-in`)
 - `auth.login.lockouts` COUNT `22.0` (tag `scope=username` was `20.0`, `scope=username+ip` was `1.0`, `scope=ip` was `1.0`)
 - `GET /actuator/metrics/redis.fallbacks` returned HTTP 404 with an empty body, because Redis was up and the counter had not been incremented
+
+## Tamper-evident audit trail
+
+Every `audit_log` row stores `seq`, `prev_hash`, and `entry_hash`. `entry_hash` is SHA-256 of a canonical JSON document (seq, UTC timestamp, actor id, action, entity type and id, detail, previous hash). The first row's previous hash is 64 zeros. PostgreSQL triggers reject `UPDATE`, `DELETE`, and `TRUNCATE` on `audit_log` and on `audit_checkpoint`. A scheduled job signs the chain head with HMAC-SHA256. The key is `AUDIT_HMAC_KEY`. The value in `application.yml`, `demo-only-audit-hmac-key-not-a-secret`, is a demo fixture, not a secret. The `prod` profile has no default and refuses that demo string.
+
+`GET /api/v1/audit/verify` (also `GET /api/audit/verify`) is `ADMIN` only. It returns `status` `ok` or `broken`, `entriesChecked`, `firstBrokenSeq`, and `reason` (`hash mismatch`, `gap/deletion`, or `checkpoint mismatch`). The gauge `audit.verification.result` is 1, 0, or -1 (never run).
+
+Appends take `pg_advisory_xact_lock(481001, 1)` on the request's database connection and hold it until the business transaction ends, so two check-ins cannot both read the same head. The lock and the head read are raw JDBC, so `CheckInStatementCountTest` still counts 9 Hibernate statements. The design, the threat model, and the measured tamper, deletion, forged-checkpoint, and 50-thread results are in [docs/audit-integrity.md](docs/audit-integrity.md). The check-in latency of this chain, measured on the morning-rush k6 run, is in [docs/performance.md](docs/performance.md).
 
 ## Domain
 
@@ -392,6 +402,7 @@ A refused check-in returns HTTP 200 with `"outcome": "DENIED"` and a stable `rea
 | GET | `/api/v1/sites/{id}/on-site`, `/api/v1/sites/{id}/gate-activity` | guard, manager, admin |
 | GET/POST | `/api/v1/watchlist` | manager, admin |
 | GET | `/api/v1/audit` | manager, admin |
+| GET | `/api/v1/audit/verify`, `/api/audit/verify` | admin |
 
 Send times as ISO-8601 instants (`2026-12-07T08:00:00Z`). Errors use `application/problem+json`. Validation errors include `fieldErrors`. Rule failures include `blockers` with a stable `code`.
 
@@ -415,6 +426,7 @@ Docker must be running. Integration tests start PostgreSQL 16 and Redis 7 with T
 - `GateIdempotencyTest` sends the same check-in from 8 threads with one `Idempotency-Key`. In `mvn verify` that was 8 HTTP 200 responses, 1 `CHECK_IN`, 1 `gate.entry` outbox row, and 7 replays. It also covers a reused key with a different body, a missing key, and one idempotent check-out.
 - `LoginProtectionTest` locks a username after 5 failures, checks `Retry-After`, writes `LOGIN_LOCKED`, and checks that a successful login clears the window. Five failures on one username from an IP do not block a correct login for a different user on that IP. Twenty failures from that IP do.
 - `RedisDownFailOpenTest` admits a visitor while Redis is unreachable and shows that the duplicate is executed rather than replayed.
+- `AuditIntegrityTest` tampers a row, deletes a row, forges a checkpoint, and runs 50 concurrent check-ins and approvals. `AuditCanonicalSerializerTest` locks the canonical bytes, including object-key order. `AuditChainBackfillTest` backfills two rows through Flyway V5. The numbers from those runs are in [docs/audit-integrity.md](docs/audit-integrity.md).
 
 ## Continuous integration
 
@@ -470,6 +482,7 @@ A later approval, after the first has committed, is still rejected by the status
 - **Publish after commit.** Gate and permit facts are written to `outbox_event` in the same transaction as the domain change. The relay is the only thing that talks to Kafka, and it can be left off. See [Why outbox?](#why-outbox).
 - **Idempotency is optional and fail-open.** An `Idempotency-Key` collapses a retry into the stored gate response. A missing key behaves as before. If Redis is down, the gate still decides. See [Idempotency and brute-force protection](#idempotency-and-brute-force-protection).
 - **Login failures are counted per username and, separately, per IP.** Five failures in 15 minutes lock that username. Twenty failures in 15 minutes lock the client IP. Guard tablets often share one NAT address, so one mistyped username must not lock every guard behind it. A successful login before either lock clears that username and the IP window. If Redis is down, login still works and the limiter is skipped.
+- **The audit log is append-only and hash-chained.** Each row's SHA-256 covers the previous hash. Checkpoints are HMAC-SHA256 of the head, with the key outside the database. See [Tamper-evident audit trail](#tamper-evident-audit-trail).
 - **Document ids are operational PII.** Guards need them to match a passport or company badge. They are not encrypted here. A production deployment should encrypt that column, limit who can read it, and set a retention period. That work is not done in this repo.
 
 ## Layout
@@ -482,11 +495,13 @@ src/main/java/dev/fridman/siteaccess
   service/         permit, gate, watchlist, audit
   security/        JWT issue and the filter chain
   web/             controllers, DTOs, problem responses
-  job/             permit expiry sweep and the outbox relay schedule
+  job/             permit expiry sweep, audit checkpoints, outbox relay
+  audit/           hash chain, canonical bytes, verify
+docs/audit-integrity.md           hash chain, checkpoints, what verify detects
 src/main/resources/db/migration   schema
 src/main/resources/db/demo        Helios campus, demo profile only
 perf/                             k6 morning-rush scenario
-docs/performance.md               measured morning-rush before and after
+docs/performance.md               measured morning-rush before and after, including the hash-chain run
 docs/events.md                    event contract and the detector field mapping
 infra/terraform                   ECS Fargate + RDS, not applied
 ```

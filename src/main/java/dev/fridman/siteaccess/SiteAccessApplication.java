@@ -1,5 +1,6 @@
 package dev.fridman.siteaccess;
 
+import dev.fridman.siteaccess.config.AuditIntegrityProperties;
 import dev.fridman.siteaccess.config.IdempotencyProperties;
 import dev.fridman.siteaccess.config.JwtProperties;
 import dev.fridman.siteaccess.config.KafkaOutboxProperties;
@@ -20,7 +21,8 @@ import org.springframework.scheduling.annotation.EnableScheduling;
     KafkaOutboxProperties.class,
     OutboxProperties.class,
     IdempotencyProperties.class,
-    LoginProtectionProperties.class
+    LoginProtectionProperties.class,
+    AuditIntegrityProperties.class
 })
 public class SiteAccessApplication {
 
