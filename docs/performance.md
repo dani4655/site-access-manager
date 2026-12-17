@@ -174,3 +174,28 @@ On this 4-vCPU VM the usual Hikari starting point is `(cores * 2) + 1`, about 10
 ## CI smoke
 
 `.github/workflows/ci.yml` job `perf-smoke` packages the jar, starts it with profile `load` on a PostgreSQL 16 service, and runs `K6_SMOKE=1 k6 run perf/morning-rush.js` (8 VUs, 200 iterations, 45 s cap). The same check-in p95 and error-rate thresholds fail the job. The summary is uploaded as artifact `k6-summary`. That run is shorter than the table above, so its latency is not copied here.
+
+## Audit hash chain
+
+The table in [k6](#k6) is an earlier measurement of the roster and pool changes. It is not re-measured here. The pair below is the hash-chain overhead, taken on 2026-12-17 on this VM with the same script (`perf/morning-rush.js`, 30 VUs, 4,000 iterations, 3,200 check-ins).
+
+Machine: 4 vCPU, k6 1.4.2, Java 21.0.13, PostgreSQL 16.16 (`shared_buffers` 128MB, `work_mem` 4MB, `max_connections` 100, `effective_cache_size` 4GB, `TimeZone` `Etc/UTC`), Redis 7. SQL logging was off. Profile `load` (scheduling and Kafka off). Each run started from an empty `siteaccess` database. The seed log was `layout=42 anchor=2026-12-17 people=5000 permits=20000 gateEvents=34777 deny=120 watch=250 readyPool=3500`, in 6486 ms before the change and 6636 ms after it. No probe check-in was sent before k6. After the second run, `gate_event` had 37,977 rows (34,777 + 3,200) and `audit_log` had 3,200 rows, `seq` 1 through 3,200, all distinct. `audit_checkpoint` had 0 rows, because the load profile does not run the checkpoint job. `GET /api/v1/audit/verify` as `admin` returned HTTP 200 in 0.032945 s: `{"status":"ok","entriesChecked":3200,"firstBrokenSeq":null,"reason":null}`. The gauge `audit.verification.result` was 1.0.
+
+The before jar is the build from `main` before this change. The after jar is this change. Both summaries are k6's `http_req_duration{op:checkin}` (`med`, `p(95)`, `p(99)`), `checkins_admitted`, and `http_reqs`. `http_req_failed` rate was 0 on 4,001 requests in both runs, and `checks` passed 7,200 of 7,200.
+
+| | Before | With the hash chain | Difference (unrounded) |
+| --- | ---: | ---: | ---: |
+| Check-in p50 | 139.5661975 ms | 168.2257105 ms | +28.659513 ms |
+| Check-in p95 | 263.78546504999997 ms | 320.00134259999993 ms | +56.21587754999996 ms |
+| Check-in p99 | 377.2572796699993 ms | 451.77290021 ms | +74.51562054000067 ms |
+| Check-ins admitted | 133.1282237883445 / s | 129.48911019191274 / s | −3.639114 / s |
+| All HTTP requests | 166.45188230536448 / s | 161.90185308682592 / s | −4.550029 / s |
+| HTTP error rate | 0 | 0 | 0 |
+| Check-ins admitted (count) | 3,200 | 3,200 | 0 |
+| Hibernate statements per admitted check-in | 9 | 9 | 0 |
+
+Rounded the same way as the earlier table (0.1 ms, rates to 0.01): check-in p50 139.6 ms to 168.2 ms, p95 263.8 ms to 320.0 ms, p99 377.3 ms to 451.8 ms, admitted 133.13 / s to 129.49 / s, all HTTP 166.45 / s to 161.90 / s.
+
+The same summaries also recorded the read paths. Roster p50/p95 went from 338.5535285 / 496.1207641499999 ms to 197.70217 / 278.6726832999999 ms. Expiring p50/p95 went from 174.164204 / 337.9782174999999 ms to 101.3828405 / 209.29595379999972 ms. Those reads do not append an audit row. The two runs were 25 minutes apart on a shared VM, so that drop is recorded and not attributed to the chain.
+
+`CheckInStatementCountTest` still asserts 9 Hibernate `prepareStatementCount` values. The chain adds two JDBC round trips on that same connection, `pg_advisory_xact_lock(481001, 1)` and the head read. Hibernate does not count them. The p50 increase of 28.659513 ms is the measured cost of holding that lock across the check-in transaction under 30 concurrent VUs, plus the hash. It is not a production capacity number.
