@@ -43,6 +43,10 @@ app:
     max-failures: 5
     max-ip-failures: 20
     window: 15m
+  audit:
+    hmac-key: test-only-audit-hmac-key-not-a-secret
+    checkpoint-every-entries: 100
+    checkpoint-every: 5m
 
 logging:
   level:

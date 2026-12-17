@@ -17,4 +17,11 @@ public final class AuditDtos {
             Long siteId,
             String detail) {
     }
+
+    public record VerificationResponse(
+            String status,
+            long entriesChecked,
+            Long firstBrokenSeq,
+            String reason) {
+    }
 }

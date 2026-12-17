@@ -16,3 +16,5 @@ springdoc:
 app:
   jwt:
     secret: ${JWT_SECRET}
+  audit:
+    hmac-key: ${AUDIT_HMAC_KEY}

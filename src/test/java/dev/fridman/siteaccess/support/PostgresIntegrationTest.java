@@ -31,7 +31,7 @@ public abstract class PostgresIntegrationTest {
     protected static final String PASSWORD = "GatePass#123";
 
     @SuppressWarnings("resource")
-    protected static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
+    public static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>("postgres:16-alpine");
 
     static {
         POSTGRES.start();

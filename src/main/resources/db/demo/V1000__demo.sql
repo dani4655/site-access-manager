@@ -76,13 +76,7 @@ INSERT INTO gate_event (id, site_id, person_id, permit_id, zone_id, event_type, 
     (3, 1, 7, 6, 2, 'CHECK_IN', 'Gate A', now() - interval '1 day 7 hours', 3, NULL, NULL),
     (4, 1, 7, 6, 2, 'CHECK_OUT', 'Gate A', now() - interval '1 day 2 hours', 3, NULL, NULL);
 
-INSERT INTO audit_log (actor_id, action, entity_type, entity_id, site_id, detail, occurred_at) VALUES
-    (4, 'PERMIT_REQUESTED', 'PERMIT', '1', 1, 'subject=Omar Haddad', now() - interval '3 hours'),
-    (2, 'PERMIT_APPROVED', 'PERMIT', '1', 1, 'WATCH: extra scrutiny', now() - interval '90 minutes'),
-    (3, 'GATE_CHECK_IN', 'GATE_EVENT', '1', 1, 'gate=Gate A', now() - interval '40 minutes'),
-    (2, 'PERMIT_REJECTED', 'PERMIT', '2', 1, 'SITE_INDUCTION expired', now() - interval '1 day'),
-    (2, 'WATCHLIST_ADDED', 'WATCHLIST', '2', NULL, 'DENY Jonas Berg', now() - interval '5 days'),
-    (3, 'GATE_DENIED', 'GATE_EVENT', '2', 1, 'WATCHLIST_DENY', now() - interval '3 hours');
+-- Audit rows for this campus are inserted by db.demo.V1001__DemoAuditChain so they carry the hash chain.
 
 SELECT setval('site_id_seq', (SELECT MAX(id) FROM site));
 SELECT setval('zone_id_seq', (SELECT MAX(id) FROM zone));
@@ -92,5 +86,4 @@ SELECT setval('safety_training_id_seq', (SELECT MAX(id) FROM safety_training));
 SELECT setval('permit_id_seq', (SELECT MAX(id) FROM permit));
 SELECT setval('gate_event_id_seq', (SELECT MAX(id) FROM gate_event));
 SELECT setval('watchlist_entry_id_seq', (SELECT MAX(id) FROM watchlist_entry));
-SELECT setval('audit_log_id_seq', (SELECT MAX(id) FROM audit_log));
 SELECT setval('permit_ref_seq', 11000);
