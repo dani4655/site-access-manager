@@ -499,7 +499,7 @@ Each check-off locks the muster row `FOR UPDATE`, then the roll entry. Two guard
 
 The emitter is added to the in-process hub before the snapshot is read. Live events are registered with `TransactionSynchronization.afterCommit`, so a rolled-back check-off is not streamed. This hub is per JVM. A second API process would not see another process's emitters. Nothing in this repository is deployed.
 
-`mvn -B verify` on this branch ran 67 tests, 0 failures. `MusterConcurrencyTest` started 8 trigger threads together: 1 created the muster, 7 returned 409, and the site had 1 ACTIVE row. The same class checked off 64 people from 16 threads, 1,024 requests, in 2,816 ms. The final roll was 64 `ACCOUNTED_FOR` and 0 `MISSING`. `MusterSnapshotTimingTest` triggered a muster for 800 synthetic checked-in people; trigger to snapshot response was 111 ms, and the roll headcount was 800. Those timings are from this Testcontainers run on the development VM, not a production deployment.
+`mvn -B verify` on this branch ran 67 tests, 0 failures. `MusterConcurrencyTest` started 8 trigger threads together: 1 created the muster, 7 returned 409, and the site had 1 ACTIVE row. The same class checked off 64 people from 16 threads, 1,024 requests, in 2,885 ms. The final roll was 64 `ACCOUNTED_FOR` and 0 `MISSING`. `MusterSnapshotTimingTest` triggered a muster for 800 synthetic checked-in people; trigger to snapshot response was 113 ms, and the roll headcount was 800. Those timings are from this Testcontainers run on the development VM, not a production deployment.
 
 ## Design choices
 
