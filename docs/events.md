@@ -1,6 +1,6 @@
 # Event contract
 
-Gate decisions and permit status changes are published from the transactional outbox. The database row is the source of truth. Kafka is a copy, delivered at least once.
+Gate decisions, permit status changes, and muster facts are published from the transactional outbox. The database row is the source of truth. Kafka is a copy, delivered at least once.
 
 Nothing here is deployed. The payloads below are the contract a future consumer would decode. They are not a feed from a live site.
 
@@ -10,8 +10,9 @@ Nothing here is deployed. The payloads below are the contract a future consumer 
 | --- | --- |
 | `site.gate-events` | A gate entry, exit, or refusal is committed |
 | `site.permit-events` | A permit enters `REQUESTED`, `APPROVED`, `REJECTED`, `REVOKED`, or `EXPIRED` |
+| `site.muster-events` | A muster is triggered, a person is checked off, or a muster is closed |
 
-The Kafka message key is the person id (`personRef`). One person's events stay in one partition. The relay also refuses to publish a later row for that person while an earlier row for the same key is still pending, including while that earlier row is waiting out a backoff.
+The Kafka message key is the person id (`personRef`) for gate and permit events. One person's events stay in one partition. Muster events use the muster id as the key, so one roll-call stays in one partition. The relay also refuses to publish a later row for that key while an earlier row for the same key is still pending, including while that earlier row is waiting out a backoff.
 
 ## Schema version 1
 
@@ -146,5 +147,41 @@ The ingest model is `EventCreate` in [dani4655/security-log-anomaly-detector](ht
 `gate.exit` is an exit, and `EventCreate.result` has no exit value. The mapped result is `granted`. A consumer that only wants arrivals should skip `gate.exit`.
 
 Permit events are not door reads. `result` is `requested`, `approved`, `rejected`, `revoked`, or `expired`, and `readerId` is null. Those values are outside the detector's `granted` / `denied` literal, so a consumer should not post a permit event to `/events` without a separate decision about what it means.
+
+## Muster events
+
+Muster rows use a separate JSON body on `site.muster-events`. They are not `EventCreate` door reads.
+
+| Field | JSON type | Meaning |
+| --- | --- | --- |
+| `schemaVersion` | number | `1` |
+| `eventId` | string (UUID) | Stable id for this fact. Retries reuse it |
+| `eventType` | string | `muster.triggered`, `muster.check-off`, or `muster.closed` |
+| `occurredAt` | string (ISO-8601, UTC) | When the domain fact happened |
+| `siteId` | number | Site primary key |
+| `siteCode` | string | Site code |
+| `musterId` | number | Muster primary key. Same value as the message key |
+| `personRef` | string or null | Person id on a check-off. Null on trigger and close |
+| `result` | string | `active`, `accounted_for`, `assistance_needed`, or `closed` |
+| `reason` | string or null | Trigger reason, check-off notes, or the original muster reason on close |
+| `musterPoint` | string or null | Assembly point on a check-off. Null otherwise |
+| `headcount` | number | Roll size after this fact, including late discoveries |
+
+```json
+{
+  "schemaVersion": 1,
+  "eventId": "0f2c1a90-6b44-4d2e-9c11-77aa00bbcc01",
+  "eventType": "muster.check-off",
+  "occurredAt": "2026-12-21T07:15:00Z",
+  "siteId": 1,
+  "siteCode": "S-NORTH",
+  "musterId": 12,
+  "personRef": "42",
+  "result": "accounted_for",
+  "reason": null,
+  "musterPoint": "Assembly North",
+  "headcount": 18
+}
+```
 
 The detector assigns its own integer `event_ids` when it stores a swipe. That id is not `eventId`. Keep `eventId` on the consumer side to drop Kafka duplicates before ingesting.
