@@ -34,13 +34,18 @@ public class OutboxService {
         save(eventId, eventType, EventTopics.PERMIT_EVENTS, payload.personRef(), payload);
     }
 
-    private void save(UUID eventId, String eventType, String topic, String messageKey, SiteEventPayload payload) {
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void appendMuster(MusterEventPayload payload) {
+        save(payload.eventId(), payload.eventType(), EventTopics.MUSTER_EVENTS, payload.messageKey(), payload);
+    }
+
+    private void save(UUID eventId, String eventType, String topic, String messageKey, Object payload) {
         OutboxEvent row = new OutboxEvent();
         row.setEventId(eventId);
         row.setEventType(eventType);
         row.setTopic(topic);
         row.setMessageKey(messageKey);
-        row.setPayload(write(payload));
+        row.setPayload(write(eventId, payload));
         row.setStatus(OutboxStatus.PENDING);
         row.setAttempts(0);
         Instant now = clock.instant();
@@ -49,11 +54,11 @@ public class OutboxService {
         events.save(row);
     }
 
-    private String write(SiteEventPayload payload) {
+    private String write(UUID eventId, Object payload) {
         try {
             return json.writeValueAsString(payload);
         } catch (JsonProcessingException exception) {
-            throw new IllegalStateException("Could not serialize outbox event " + payload.eventId(), exception);
+            throw new IllegalStateException("Could not serialize outbox event " + eventId, exception);
         }
     }
 }

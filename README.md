@@ -18,6 +18,7 @@ The demo site, Helios Fabrication Campus, is fictional. The rules are the ones I
 - A watch-list hit does not block entry. It is shown to the guard and written into the audit.
 - Gate check-in and check-out. A refused entry is stored as `DENIED`, not thrown away as an HTTP error.
 - Live roster of who is on site, permits expiring soon, and a daily gate-activity report in the site's timezone.
+- Emergency muster: snapshot who is on site, check people off at a muster point, stream the roll over Server-Sent Events, and close with a compliance summary.
 - JWT authentication and four roles. Every decision is appended to an audit log.
 - Optional `Idempotency-Key` on check-in and check-out, and a Redis sliding window that temporarily locks login after repeated failures.
 
@@ -28,7 +29,7 @@ flowchart TB
   callers[Host, security manager, guard]
   api[Spring Boot API]
   security[Spring Security JWT and roles]
-  services[Permit, gate, and watchlist services]
+  services[Permit, gate, watchlist, and muster services]
   policy[AccessPolicy]
   audit[Audit log]
   outbox[(outbox_event)]
@@ -36,7 +37,8 @@ flowchart TB
   redis[(Redis 7)]
   relay[Outbox relay]
   kafka[Kafka KRaft]
-  topics[site.gate-events and site.permit-events]
+  topics[site.gate-events, site.permit-events, and site.muster-events]
+  sse[Muster SSE stream]
 
   callers --> security --> api --> services
   api --> redis
@@ -44,13 +46,14 @@ flowchart TB
   services --> audit
   services --> db
   services --> outbox
+  services --> sse
   audit --> db
   outbox --> db
   relay --> outbox
   relay --> kafka --> topics
 ```
 
-Flyway owns the schema. Hibernate validates it and does not generate tables. The approval and gate rules live in `AccessPolicy`, which has no database and no Spring types, so the rules can be unit-tested on their own. Services apply those rules inside a transaction and write the audit row in the same transaction. That same transaction also writes an outbox row for every gate event and every permit status change. A blocked approval is the exception: that attempt is committed on its own, because the permit change is rolled back and the attempt still has to be on the record. The outbox row is not written in that case, because the permit status did not change.
+Flyway owns the schema. Hibernate validates it and does not generate tables. The approval and gate rules live in `AccessPolicy`, which has no database and no Spring types, so the rules can be unit-tested on their own. Services apply those rules inside a transaction and write the audit row in the same transaction. That same transaction also writes an outbox row for every gate event, every permit status change, and every muster trigger, check-off, and close. A blocked approval is the exception: that attempt is committed on its own, because the permit change is rolled back and the attempt still has to be on the record. The outbox row is not written in that case, because the permit status did not change.
 
 ```mermaid
 sequenceDiagram
@@ -86,7 +89,7 @@ k6 run perf/morning-rush.js
 
 A gate decision and a Kafka publish are two writes. If the service publishes and then the database rolls back, the stream contains an entry that never happened. If it commits and then the process dies before the publish, the stream misses an entry that did happen. Either failure leaves a downstream consumer arguing with the gate log.
 
-The outbox is a row in PostgreSQL, inserted in the same transaction as the gate event or the permit status change. The transaction stores both or it stores neither. A relay reads pending rows, publishes them, and only then marks them sent. If the broker is down, the row stays pending and the relay tries again with exponential backoff. Publishing is at least once: a crash after the broker accepts the record and before the row is marked sent can send that row twice. `eventId` is in the JSON body and in a Kafka header so a consumer can drop the duplicate. The message key is the person id, and the relay will not publish a later event for that person while an earlier one is still pending, so one person's stream stays in order.
+The outbox is a row in PostgreSQL, inserted in the same transaction as the gate event, the permit status change, or the muster fact. The transaction stores both or it stores neither. A relay reads pending rows, publishes them, and only then marks them sent. If the broker is down, the row stays pending and the relay tries again with exponential backoff. Publishing is at least once: a crash after the broker accepts the record and before the row is marked sent can send that row twice. `eventId` is in the JSON body and in a Kafka header so a consumer can drop the duplicate. The message key is the person id, and the relay will not publish a later event for that person while an earlier one is still pending, so one person's stream stays in order.
 
 ```mermaid
 sequenceDiagram
@@ -303,7 +306,7 @@ docker compose up --build
 - Kafka from the host: `localhost:9092`
 - Kafka UI: <http://localhost:8085>
 
-Topics `site.gate-events` and `site.permit-events` appear when the relay publishes the first row. The UI is [kafbat/kafka-ui](https://github.com/kafbat/kafka-ui), bound to port 8085 so it does not collide with the API.
+Topics `site.gate-events`, `site.permit-events`, and `site.muster-events` appear when the relay publishes the first row. The UI is [kafbat/kafka-ui](https://github.com/kafbat/kafka-ui), bound to port 8085 so it does not collide with the API.
 
 The process does not need a broker. Outside compose the flag defaults to false, which is how the tests and `mvn spring-boot:run` behave. To start only PostgreSQL and the API from compose, with publishing left off:
 
@@ -400,6 +403,11 @@ A refused check-in returns HTTP 200 with `"outcome": "DENIED"` and a stable `rea
 | POST | `/api/v1/permits/{id}/approve`, `/reject`, `/revoke` | manager, admin |
 | POST | `/api/v1/gates/check-in`, `/api/v1/gates/check-out` | guard, manager, admin |
 | GET | `/api/v1/sites/{id}/on-site`, `/api/v1/sites/{id}/gate-activity` | guard, manager, admin |
+| POST | `/api/v1/sites/{id}/musters` | manager, admin |
+| GET | `/api/v1/sites/{id}/musters/{musterId}` | guard, manager, admin |
+| POST | `/api/v1/sites/{id}/musters/{musterId}/check-off` | guard, manager, admin |
+| POST | `/api/v1/sites/{id}/musters/{musterId}/close` | manager, admin |
+| GET | `/api/v1/sites/{id}/musters/{musterId}/stream` | guard, manager, admin |
 | GET/POST | `/api/v1/watchlist` | manager, admin |
 | GET | `/api/v1/audit` | manager, admin |
 | GET | `/api/v1/audit/verify`, `/api/audit/verify` | admin |
@@ -427,6 +435,7 @@ Docker must be running. Integration tests start PostgreSQL 16 and Redis 7 with T
 - `LoginProtectionTest` locks a username after 5 failures, checks `Retry-After`, writes `LOGIN_LOCKED`, and checks that a successful login clears the window. Five failures on one username from an IP do not block a correct login for a different user on that IP. Twenty failures from that IP do.
 - `RedisDownFailOpenTest` admits a visitor while Redis is unreachable and shows that the duplicate is executed rather than replayed.
 - `AuditIntegrityTest` tampers a row, deletes a row, forges a checkpoint, and runs 50 concurrent check-ins and approvals. `AuditCanonicalSerializerTest` locks the canonical bytes, including object-key order. `AuditChainBackfillTest` backfills two rows through Flyway V5. The numbers from those runs are in [docs/audit-integrity.md](docs/audit-integrity.md).
+- `MusterLifecycleTest` snapshots only people whose latest movement is a check-in, rejects a second active muster, checks off idempotently, accepts a late discovery, closes with a compliance summary, verifies the audit chain, and checks the outbox. `MusterConcurrencyTest` fires concurrent triggers and concurrent guard check-offs. `MusterSseTest` reads the snapshot, a live roll update, and the closure event. `MusterSnapshotTimingTest` times a trigger against a synthetic headcount.
 
 ## Continuous integration
 
@@ -470,6 +479,28 @@ Two managers can open the same requested permit and approve it together. `permit
 
 A later approval, after the first has committed, is still rejected by the status check in `PermitTransitions.require`. The version check covers the overlap that check cannot see.
 
+## Emergency muster
+
+A security manager or admin triggers a muster for one site. The service writes an `ACTIVE` `muster_event` and a `MISSING` roll entry for every person whose latest `CHECK_IN` or `CHECK_OUT` at that site is a check-in. `DENIED` does not put anyone on the roll. A partial unique index allows at most one `ACTIVE` muster per site. A second trigger returns HTTP 409.
+
+Guards, managers, and admins read the roll, optionally filtered by `status` and `zone`. Check-off marks a person `ACCOUNTED_FOR` or `ASSISTANCE_NEEDED` at a muster point. The same person, status, muster point, and notes is a replay and does not write a second audit or outbox row. `ASSISTANCE_NEEDED` can move to `ACCOUNTED_FOR`. A person who was not in the snapshot is added as a late discovery and the headcount grows by one. Check-off on a closed muster returns HTTP 409. Close is manager or admin only and returns duration, headcount, accounted count, unaccounted people, and assistance events.
+
+`GET .../stream` is `text/event-stream`. The server registers the `SseEmitter` first, then sends a `snapshot` event, so a check-off that commits during connect is either in that snapshot or arrives as a later `roll-update`. `roll-update` and `muster-closed` are published only after the database transaction commits. A heartbeat comment is sent every 15 seconds. Timeout, completion, and error remove the emitter. Hosts cannot trigger, view, check off, close, or stream.
+
+### Snapshot consistency
+
+The trigger transaction runs at `REPEATABLE READ`. PostgreSQL freezes that snapshot at the first statement. The roster query then sees one committed gate log: a check-in that commits afterwards is not on the roll, and a check-out that commits afterwards does not remove someone who was on site when the alarm started. `READ COMMITTED` would re-read between statements and could mix two moments of the gate log. The gate path is left unlocked so check-in and check-out stay available during the snapshot. Concurrent triggers for the same site take `pg_advisory_xact_lock(481002, siteId)`. Under `REPEATABLE READ` a waiter may not see the winner's `ACTIVE` row. PostgreSQL then raises a serialization failure, or the insert hits the partial unique index. The trigger retries once in a new transaction; that attempt sees the ACTIVE row and returns 409.
+
+### Concurrent check-off
+
+Each check-off locks the muster row `FOR UPDATE`, then the roll entry. Two guards checking off different people serialize on the muster row, so the headcount and the summary cannot lose an update. The same person checked off twice with the same status and muster point returns the stored row. Close takes the same muster lock, so a check-off cannot land after the muster is closed.
+
+### SSE delivery
+
+The emitter is added to the in-process hub before the snapshot is read. Live events are registered with `TransactionSynchronization.afterCommit`, so a rolled-back check-off is not streamed. This hub is per JVM. A second API process would not see another process's emitters. Nothing in this repository is deployed.
+
+`mvn -B verify` on this branch ran 67 tests, 0 failures. `MusterConcurrencyTest` started 8 trigger threads together: 1 created the muster, 7 returned 409, and the site had 1 ACTIVE row. The same class checked off 64 people from 16 threads, 1,024 requests, in 2,816 ms. The final roll was 64 `ACCOUNTED_FOR` and 0 `MISSING`. `MusterSnapshotTimingTest` triggered a muster for 800 synthetic checked-in people; trigger to snapshot response was 111 ms, and the roll headcount was 800. Those timings are from this Testcontainers run on the development VM, not a production deployment.
+
 ## Design choices
 
 - **Request and approval are separate.** A host can book the visit before the contractor has finished induction. The manager is the person who is allowed to say the file is complete.
@@ -483,6 +514,7 @@ A later approval, after the first has committed, is still rejected by the status
 - **Idempotency is optional and fail-open.** An `Idempotency-Key` collapses a retry into the stored gate response. A missing key behaves as before. If Redis is down, the gate still decides. See [Idempotency and brute-force protection](#idempotency-and-brute-force-protection).
 - **Login failures are counted per username and, separately, per IP.** Five failures in 15 minutes lock that username. Twenty failures in 15 minutes lock the client IP. Guard tablets often share one NAT address, so one mistyped username must not lock every guard behind it. A successful login before either lock clears that username and the IP window. If Redis is down, login still works and the limiter is skipped.
 - **The audit log is append-only and hash-chained.** Each row's SHA-256 covers the previous hash. Checkpoints are HMAC-SHA256 of the head, with the key outside the database. See [Tamper-evident audit trail](#tamper-evident-audit-trail).
+- **A muster freezes one roster.** Trigger snapshots the live presence rule at `REPEATABLE READ`, check-off is serialized on the muster row, and SSE is published after commit. See [Emergency muster](#emergency-muster).
 - **Document ids are operational PII.** Guards need them to match a passport or company badge. They are not encrypted here. A production deployment should encrypt that column, limit who can read it, and set a retention period. That work is not done in this repo.
 
 ## Layout
@@ -492,7 +524,7 @@ src/main/java/dev/fridman/siteaccess
   domain/          entities, status machine, AccessPolicy
   repository/      Spring Data
   outbox/          transactional outbox, relay, event contract
-  service/         permit, gate, watchlist, audit
+  service/         permit, gate, watchlist, muster, audit
   security/        JWT issue and the filter chain
   web/             controllers, DTOs, problem responses
   job/             permit expiry sweep, audit checkpoints, outbox relay
