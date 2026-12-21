@@ -76,7 +76,8 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
             try {
                 admin.createTopics(List.of(
                                 new NewTopic(EventTopics.GATE_EVENTS, 3, (short) 1),
-                                new NewTopic(EventTopics.PERMIT_EVENTS, 3, (short) 1)))
+                                new NewTopic(EventTopics.PERMIT_EVENTS, 3, (short) 1),
+                                new NewTopic(EventTopics.MUSTER_EVENTS, 3, (short) 1)))
                         .all()
                         .get(30, TimeUnit.SECONDS);
             } catch (ExecutionException exception) {
@@ -286,10 +287,22 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void drainUntilQuiet() {
-        for (int attempt = 0; attempt < 8; attempt++) {
+        // Shared Testcontainers Postgres keeps PENDING rows from earlier classes.
+        // Each drain publishes at most one batch (50), and muster snapshot tests
+        // can leave well over 8 batches behind when Kafka is disabled there.
+        int idle = 0;
+        for (int attempt = 0; attempt < 500; attempt++) {
             int sent = relay.drain();
-            if (sent == 0 && outbox.countByStatus(OutboxStatus.PENDING) == 0) {
+            if (outbox.countByStatus(OutboxStatus.PENDING) == 0) {
                 return;
+            }
+            if (sent == 0) {
+                idle++;
+                if (idle >= 3) {
+                    break;
+                }
+            } else {
+                idle = 0;
             }
         }
         String pending = outbox.findAll().stream()

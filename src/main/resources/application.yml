@@ -24,6 +24,9 @@ spring:
   jackson:
     serialization:
       write-dates-as-timestamps: false
+  mvc:
+    async:
+      request-timeout: 30m
   data:
     redis:
       host: ${SPRING_DATA_REDIS_HOST:localhost}
@@ -104,3 +107,6 @@ app:
     checkpoint-every-entries: ${AUDIT_CHECKPOINT_EVERY_ENTRIES:100}
     checkpoint-every: ${AUDIT_CHECKPOINT_EVERY:5m}
     checkpoint-scan-ms: ${AUDIT_CHECKPOINT_SCAN_MS:15000}
+  muster:
+    sse-timeout: ${MUSTER_SSE_TIMEOUT:30m}
+    heartbeat: ${MUSTER_SSE_HEARTBEAT:15s}
