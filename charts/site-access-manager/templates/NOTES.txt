@@ -1,0 +1,10 @@
+Site Access Manager is available inside the cluster:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "site-access-manager.fullname" . }} 8080:{{ .Values.service.port }}
+
+Health probes:
+  /actuator/health/startup
+  /actuator/health/liveness
+  /actuator/health/readiness
+
+Muster SSE subscribers are local to one pod. Use sticky sessions or poll GET of the roll when running more than one replica.

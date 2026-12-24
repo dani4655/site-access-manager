@@ -1,0 +1,82 @@
+replicaCount: 2
+demo: false
+
+image:
+  repository: site-access-manager
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+
+service:
+  type: ClusterIP
+  port: 8080
+
+springProfile: prod
+kafkaEnabled: false
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1Gi
+
+probes:
+  startup:
+    path: /actuator/health/startup
+    periodSeconds: 5
+    failureThreshold: 36
+    timeoutSeconds: 3
+  liveness:
+    path: /actuator/health/liveness
+    periodSeconds: 10
+    failureThreshold: 3
+    timeoutSeconds: 3
+  readiness:
+    path: /actuator/health/readiness
+    periodSeconds: 5
+    failureThreshold: 3
+    timeoutSeconds: 3
+
+terminationGracePeriodSeconds: 45
+preStopSleepSeconds: 10
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+secrets:
+  existingSecret: ""
+  jwtSecret: ""
+  auditHmacKey: ""
+  datasourceUrl: ""
+  datasourceUsername: ""
+  datasourcePassword: ""
+
+redis:
+  host: ""
+  port: 6379
+
+kafka:
+  bootstrapServers: ""
+
+dependencies:
+  postgresql:
+    enabled: false
+    image: postgres:16-alpine
+    database: siteaccess
+    username: siteaccess
+    password: siteaccess
+  redis:
+    enabled: false
+    image: redis:7-alpine
+  kafka:
+    enabled: false
+    image: redpandadata/redpanda:v24.3.6

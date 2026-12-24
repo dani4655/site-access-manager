@@ -1,0 +1,6 @@
+apiVersion: v2
+name: site-access-manager
+description: Entry permits and gate control for a secured industrial site
+type: application
+version: 0.1.0
+appVersion: "1.0.0"
