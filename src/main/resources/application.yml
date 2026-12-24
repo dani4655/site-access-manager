@@ -21,6 +21,11 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+    # PostgreSQL Flyway takes a transactional advisory lock on schema history.
+    # Concurrent pods wait and retry instead of applying the same version twice.
+    lock-retry-count: 100
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -41,6 +46,7 @@ spring:
 
 server:
   port: ${PORT:8080}
+  shutdown: graceful
   forward-headers-strategy: framework
   error:
     include-message: never
@@ -63,6 +69,13 @@ management:
       probes:
         enabled: true
       show-details: never
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState, db
+        startup:
+          include: livenessState, readinessState, db
 
 info:
   app:

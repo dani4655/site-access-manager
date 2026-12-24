@@ -241,14 +241,27 @@ public class PermitService {
 
     @Transactional
     public int expireDue() {
-        List<Permit> due = permits.findDueForExpiry(PermitStatus.APPROVED, clock.instant());
-        for (Permit permit : due) {
+        Instant now = clock.instant();
+        List<Long> dueIds = permits.lockDueForExpiry(PermitStatus.APPROVED.name(), now);
+        int expired = 0;
+        for (Long id : dueIds) {
+            Permit permit = permits.findDetailedById(id).orElse(null);
+            if (!stillDue(permit, now)) {
+                continue;
+            }
             permit.setStatus(PermitStatus.EXPIRED);
             audit.record(null, AuditActions.PERMIT_EXPIRED, AuditActions.PERMIT, permit.getId().toString(), permit.getSite(),
                     "validUntil=" + permit.getValidUntil());
-            outbox.appendPermit(permit, SiteEventPayload.PERMIT_EXPIRED, "validUntil elapsed", clock.instant());
+            outbox.appendPermit(permit, SiteEventPayload.PERMIT_EXPIRED, "validUntil elapsed", now);
+            expired++;
         }
-        return due.size();
+        return expired;
+    }
+
+    private static boolean stillDue(Permit permit, Instant now) {
+        return permit != null
+                && permit.getStatus() == PermitStatus.APPROVED
+                && permit.getValidUntil().isBefore(now);
     }
 
     private static void awaitConcurrentApproval() {

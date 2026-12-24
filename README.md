@@ -428,7 +428,11 @@ Docker must be running. Integration tests start PostgreSQL 16 and Redis 7 with T
 - `WatchlistFlowTest` blocks approval and a later check-in on `DENY`, and shows `WATCH` on the live roster.
 - `SecurityAccessTest` covers a missing token, a bad password, validation, and the role boundaries.
 - `DemoPasswordHashTest` locks the bcrypt hash in the demo migration to `Demo#Access1`.
-- `OutboxRelayIntegrationTest` starts Kafka with Testcontainers. A committed check-in arrives on `site.gate-events` with the same `eventId` in the body and the header. A check-in whose transaction is rolled back leaves no gate row and nothing on the topic. A publish that throws is retried, and the original row is the one that lands on the topic.
+- `OutboxRelayIntegrationTest` starts Kafka with Testcontainers. A committed check-in arrives on `site.gate-events` with the same `eventId` in the body and the header. A check-in whose transaction is rolled back leaves no gate row and nothing on the topic. A publish that throws is retried, and the original row is the one that lands on the topic. Two concurrent drains published each pending row once (`sent=3 publishes=3`).
+- `OutboxSkipLockedTest` holds `FOR UPDATE` on a pending outbox row from another connection. `lockById` returned empty in 7 ms.
+- `ConcurrentPermitExpiryTest` expires 8 due permits from 4 threads. After the `SKIP LOCKED` claim, replica counts were `[0, 0, 0, 8]`, with 8 `PERMIT_EXPIRED` audit rows and 8 outbox rows.
+- `FlywayConcurrentStartupTest` runs two Flyway migrators against an empty database. One applied 6 migrations, the other applied 0, and `flyway_schema_history` held 6 versions.
+- `HealthProbeTest` checks `/actuator/health/liveness`, `/readiness`, and `/startup`.
 - `KafkaDisabledTest` checks that the default test profile starts with no Kafka client and that a permit request still writes a pending outbox row.
 - `ConcurrentPermitApprovalTest` approves one requested permit from two threads. One call returns 200, the other returns 409, the permit is `APPROVED`, and there is one `permit.approved` outbox row.
 - `GateIdempotencyTest` sends the same check-in from 8 threads with one `Idempotency-Key`. In `mvn verify` that was 8 HTTP 200 responses, 1 `CHECK_IN`, 1 `gate.entry` outbox row, and 7 replays. It also covers a reused key with a different body, a missing key, and one idempotent check-out.
@@ -440,6 +444,77 @@ Docker must be running. Integration tests start PostgreSQL 16 and Redis 7 with T
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs `mvn verify` and a short morning-rush k6 smoke (`perf-smoke`) on every push and pull request. The smoke job starts PostgreSQL 16 and Redis 7. `docker build` runs after the tests pass. The image is built and not pushed. There is no registry credential in this repository.
+
+`.github/workflows/kind.yml` lints the Helm chart, starts a kind cluster, installs two API replicas, runs the smoke flow in `scripts/kind-smoke.sh`, and measures readiness traffic during `kubectl rollout restart`.
+
+## Running on Kubernetes
+
+The Helm chart in `charts/site-access-manager` runs two API replicas behind a ClusterIP Service. A rolling update keeps `maxUnavailable: 0`. Each pod has a `preStop` sleep so kube-proxy can drop the endpoint before SIGTERM. The process then shuts down gracefully (`server.shutdown=graceful`, 30s phase timeout). Startup, liveness, and readiness probes call the Actuator groups.
+
+```mermaid
+flowchart TB
+  clients[Guards and managers]
+  svc[ClusterIP Service]
+  api1[API replica]
+  api2[API replica]
+  pg[(PostgreSQL)]
+  redis[(Redis)]
+  kafka[Kafka or Redpanda]
+  sse[In-process muster SSE]
+
+  clients --> svc
+  svc --> api1
+  svc --> api2
+  api1 --> pg
+  api2 --> pg
+  api1 --> redis
+  api2 --> redis
+  api1 --> kafka
+  api2 --> kafka
+  api1 --> sse
+  api2 --> sse
+```
+
+Outside demo mode the chart refuses to render unless `secrets.jwtSecret` and `secrets.auditHmacKey` are set, or `secrets.existingSecret` names a Secret that already holds `JWT_SECRET`, `AUDIT_HMAC_KEY`, and the datasource keys. Demo values live in `values-kind-demo.yaml` and start PostgreSQL, Redis, and Redpanda beside the API. Those demo passwords and HMAC strings are fixtures.
+
+```bash
+docker build -t site-access-manager:kind .
+kind create cluster --name site-access --config scripts/kind-config.yaml
+kind load docker-image site-access-manager:kind --name site-access
+helm upgrade --install site-access charts/site-access-manager \
+  --namespace site-access --create-namespace \
+  --values charts/site-access-manager/values-kind-demo.yaml
+```
+
+A production install points at an external database and supplies secrets:
+
+```bash
+helm upgrade --install site-access charts/site-access-manager \
+  --namespace site-access --create-namespace \
+  --set image.repository=registry.example/site-access-manager \
+  --set image.tag=1.0.0 \
+  --set secrets.existingSecret=site-access-prod \
+  --set redis.host=redis.internal \
+  --set kafka.bootstrapServers=kafka.internal:9092 \
+  --set kafkaEnabled=true
+```
+
+`scripts/kind-smoke.sh` is the local equivalent of the kind CI job.
+
+### Multi-replica safety
+
+- **Outbox relay.** `lockById` takes `FOR UPDATE SKIP LOCKED`. A replica that loses the race skips the row. Publishing stays at least once if a process dies after the broker accepts the record and before the row is marked sent.
+- **Permit expiry.** Due permits are claimed with `FOR UPDATE SKIP LOCKED` in the sweep transaction. Concurrent jobs no longer collide on `permit.version`.
+- **Flyway.** PostgreSQL Flyway locks schema history. Two startups apply each version once.
+- **Audit hash chain.** Appends and checkpoints take `pg_advisory_xact_lock(481001, 1)` until the business transaction ends.
+- **Muster SSE.** Subscribers are local to one JVM. A check-off handled by replica B is not pushed to a browser connected to replica A. `GET` of the roll still reads PostgreSQL on any replica. Cross-pod fan-out needs Redis pub/sub or sticky sessions. Neither is in this chart.
+- **Login lockout and idempotency** stay in Redis, so they are shared across replicas. Redis health is not part of readiness: a cache outage still fail-opens.
+
+`mvn -B verify` on this branch ran 72 tests, 0 failures, 0 errors, 0 skipped. Before the expiry claim, the same 4-thread sweep printed `replicaCounts=[8] failures=3` and `ObjectOptimisticLockingFailureException` on permit 1. After the claim it printed `EXPIRY_RESULT replicaCounts=[0, 0, 0, 8] claimed=8 auditRows=8 outboxRows=8`.
+
+`helm lint` of the default chart and of `values-kind-demo.yaml` each reported `1 chart(s) linted, 0 chart(s) failed`. `helm template` with default values exited 1 with `secrets.jwtSecret is required outside demo mode`. Demo values and a default render with secrets set both exited 0.
+
+On this VM, `KEEP_CLUSTER=1 bash scripts/kind-smoke.sh` installed 2 ready API pods, created synthetic permit `PRM-2026-11002`, and checked the visitor in (`CHECKED_IN`). The rolling restart printed `total_requests=449`, `failed_requests=0`, and `rollout_duration_seconds=52`. Those figures are from this kind cluster, not a production deployment.
 
 ## Deploying to AWS
 
@@ -536,6 +611,8 @@ perf/                             k6 morning-rush scenario
 docs/performance.md               measured morning-rush before and after, including the hash-chain run
 docs/events.md                    event contract and the detector field mapping
 infra/terraform                   ECS Fargate + RDS, not applied
+charts/site-access-manager        Helm chart, two replicas by default
+scripts/kind-smoke.sh             kind smoke flow and rolling-restart measurement
 ```
 
 ## License

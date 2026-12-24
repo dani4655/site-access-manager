@@ -26,8 +26,13 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.AdminClientConfig;
 import org.apache.kafka.clients.admin.NewTopic;
@@ -218,6 +223,76 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
 
         drainUntilQuiet();
         assertThat(recordsFor(EventTopics.GATE_EVENTS, key, 0, Duration.ofSeconds(4))).isEmpty();
+    }
+
+    @Test
+    void concurrentRelaysPublishEachPendingRowOnce() throws Exception {
+        drainUntilQuiet();
+        World world = newWorld();
+        long visitorId = visitor(world, "Twin");
+        train(world.managerToken, visitorId, "SITE_INDUCTION", LocalDate.now().plusDays(30));
+        JsonNode permit = requestPermit(
+                world.hostToken,
+                world,
+                visitorId,
+                List.of(world.productionId),
+                Instant.now().plus(6, ChronoUnit.HOURS));
+        postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
+                Map.of("note", "Ready for the gate"), status().isOk());
+        postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
+                "permitReference", permit.get("reference").asText(),
+                "gateName", "Gate A",
+                "zoneId", world.productionId), status().isOk());
+
+        String key = Long.toString(visitorId);
+        List<OutboxEvent> pending = outbox.findByMessageKeyOrderByIdAsc(key).stream()
+                .filter(row -> row.getStatus() == OutboxStatus.PENDING)
+                .toList();
+        assertThat(pending).isNotEmpty();
+
+        AtomicInteger publishes = new AtomicInteger();
+        org.mockito.Mockito.doAnswer(invocation -> {
+            publishes.incrementAndGet();
+            return invocation.callRealMethod();
+        }).when(publisher).publish(any());
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CyclicBarrier barrier = new CyclicBarrier(2);
+        try {
+            List<Future<Integer>> tasks = List.of(
+                    pool.submit(() -> drainFromReplica(barrier)),
+                    pool.submit(() -> drainFromReplica(barrier)));
+            int sent = 0;
+            for (Future<Integer> task : tasks) {
+                sent += task.get(60, TimeUnit.SECONDS);
+            }
+            System.out.println("OUTBOX_CONCURRENT_RESULT sent=" + sent
+                    + " publishes=" + publishes.get()
+                    + " pendingBefore=" + pending.size());
+            assertThat(outbox.findByMessageKeyOrderByIdAsc(key))
+                    .allMatch(row -> row.getStatus() == OutboxStatus.SENT);
+            List<ConsumerRecord<String, String>> gate = recordsFor(
+                    EventTopics.GATE_EVENTS, key, 1, Duration.ofSeconds(20));
+            assertThat(gate).hasSize(1);
+            List<ConsumerRecord<String, String>> permits = recordsFor(
+                    EventTopics.PERMIT_EVENTS, key, 2, Duration.ofSeconds(20));
+            assertThat(eventTypes(permits)).containsExactly(
+                    SiteEventPayload.PERMIT_REQUESTED, SiteEventPayload.PERMIT_APPROVED);
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    private int drainFromReplica(CyclicBarrier barrier) throws Exception {
+        barrier.await(30, TimeUnit.SECONDS);
+        int sent = 0;
+        for (int attempt = 0; attempt < 20; attempt++) {
+            sent += relay.drain();
+            if (outbox.countByStatus(OutboxStatus.PENDING) == 0) {
+                return sent;
+            }
+        }
+        return sent;
     }
 
     @Test

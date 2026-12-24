@@ -1,0 +1,34 @@
+name: Kind
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: kind-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Kind smoke and rolling restart
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - uses: helm/kind-action@v1
+        with:
+          cluster_name: site-access
+          config: scripts/kind-config.yaml
+          wait: 120s
+      - name: Install kubectl
+        uses: azure/setup-kubectl@v4
+      - name: Helm lint, smoke, and rolling restart
+        env:
+          KEEP_CLUSTER: "1"
+          CLUSTER_NAME: site-access
+        run: bash scripts/kind-smoke.sh
