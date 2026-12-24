@@ -24,6 +24,10 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
  * In-process SSE fan-out for one JVM. A client is registered before the snapshot is read, so a
  * check-off that commits during connect is either in the snapshot or delivered as a later
  * {@code roll-update}. Events are published only after the database transaction commits.
+ *
+ * <p>Subscribers live in this process only. A second replica does not see these emitters.
+ * Cross-pod fan-out would need Redis pub/sub or sticky sessions. The roll itself is in
+ * PostgreSQL, so {@code GET} of the muster still works on any replica.
  */
 @Component
 public class MusterSseHub {

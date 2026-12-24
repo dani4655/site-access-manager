@@ -34,6 +34,10 @@ public interface OutboxEventRepository extends JpaRepository<OutboxEvent, Long> 
             """)
     List<Long> findDueIds(@Param("status") OutboxStatus status, @Param("now") Instant now, Pageable pageable);
 
+    /**
+     * {@code jakarta.persistence.lock.timeout = -2} is Hibernate {@code SKIP LOCKED}.
+     * A replica that loses the race gets an empty result and leaves the row for the holder.
+     */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = "-2"))
     @Query("select e from OutboxEvent e where e.id = :id")

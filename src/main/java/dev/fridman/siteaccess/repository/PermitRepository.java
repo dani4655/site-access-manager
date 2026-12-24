@@ -20,11 +20,17 @@ public interface PermitRepository extends JpaRepository<Permit, Long>, JpaSpecif
     @Query("select p from Permit p where p.id = :id")
     Optional<Permit> findDetailedById(@Param("id") Long id);
 
-    @Query("""
-            select p from Permit p
-            where p.status = :status and p.validUntil < :now
-            """)
-    List<Permit> findDueForExpiry(@Param("status") PermitStatus status, @Param("now") Instant now);
+    /**
+     * Claims due permits for this transaction. Concurrent replicas skip rows another
+     * sweep already holds, so two expiry jobs cannot both append {@code PERMIT_EXPIRED}.
+     */
+    @Query(value = """
+            SELECT id FROM permit
+            WHERE status = :status AND valid_until < :now
+            ORDER BY id
+            FOR UPDATE SKIP LOCKED
+            """, nativeQuery = true)
+    List<Long> lockDueForExpiry(@Param("status") String status, @Param("now") Instant now);
 
     @EntityGraph(attributePaths = {"site", "subject", "host", "zones", "requestedBy", "decidedBy"})
     @Query("""
