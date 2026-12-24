@@ -24,6 +24,17 @@ management:
           - health
           - info
           - metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState, db
+        startup:
+          include: livenessState, readinessState, db
 
 app:
   scheduling:
