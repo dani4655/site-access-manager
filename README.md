@@ -478,9 +478,10 @@ flowchart TB
 Outside demo mode the chart refuses to render unless `secrets.jwtSecret` and `secrets.auditHmacKey` are set, or `secrets.existingSecret` names a Secret that already holds `JWT_SECRET`, `AUDIT_HMAC_KEY`, and the datasource keys. Demo values live in `values-kind-demo.yaml` and start PostgreSQL, Redis, and Redpanda beside the API. Those demo passwords and HMAC strings are fixtures.
 
 ```bash
-docker build -t site-access-manager:kind .
+docker build --platform linux/amd64 -t site-access-manager:kind .
 kind create cluster --name site-access --config scripts/kind-config.yaml
-kind load docker-image site-access-manager:kind --name site-access
+docker save --platform linux/amd64 site-access-manager:kind -o /tmp/site-access-manager-kind.tar
+kind load image-archive /tmp/site-access-manager-kind.tar --name site-access
 helm upgrade --install site-access charts/site-access-manager \
   --namespace site-access --create-namespace \
   --values charts/site-access-manager/values-kind-demo.yaml
@@ -514,7 +515,7 @@ helm upgrade --install site-access charts/site-access-manager \
 
 `helm lint` of the default chart and of `values-kind-demo.yaml` each reported `1 chart(s) linted, 0 chart(s) failed`. `helm template` with default values exited 1 with `secrets.jwtSecret is required outside demo mode`. Demo values and a default render with secrets set both exited 0.
 
-On this VM, `KEEP_CLUSTER=1 bash scripts/kind-smoke.sh` installed 2 ready API pods, created synthetic permit `PRM-2026-11002`, and checked the visitor in (`CHECKED_IN`). The rolling restart printed `total_requests=449`, `failed_requests=0`, and `rollout_duration_seconds=52`. Those figures are from this kind cluster, not a production deployment.
+On this VM, `KEEP_CLUSTER=1 bash scripts/kind-smoke.sh` installed 2 ready API pods, created synthetic permit `PRM-2026-11003`, and checked the visitor in (`CHECKED_IN`). The rolling restart printed `total_requests=388`, `failed_requests=0`, and `rollout_duration_seconds=42`. Those figures are from this kind cluster, not a production deployment. The smoke script pulls and saves `linux/amd64` archives before `kind load image-archive`, so a multi-arch tag is not imported with missing platform digests.
 
 ## Deploying to AWS
 
