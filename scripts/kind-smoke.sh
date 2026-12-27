@@ -98,16 +98,38 @@ create_cluster() {
   kubectl cluster-info --context "kind-${CLUSTER_NAME}" >/dev/null
 }
 
+# kind load docker-image runs ctr import --all-platforms. On GitHub Actions
+# runners with Docker's containerd image store, a multi-arch tag can name
+# platform manifests that were never pulled, and import fails with
+# "content digest ... not found". Save a linux/amd64 archive instead.
+load_amd64_archive() {
+  local image="$1"
+  local archive
+  archive="$(mktemp --suffix=.tar)"
+  docker save --platform linux/amd64 "${image}" -o "${archive}"
+  kind load image-archive "${archive}" --name "${CLUSTER_NAME}"
+  rm -f "${archive}"
+}
+
 pull_and_load() {
   local image="$1"
-  docker pull "${image}"
-  kind load docker-image "${image}" --name "${CLUSTER_NAME}"
+  docker pull --platform linux/amd64 "${image}"
+  load_amd64_archive "${image}"
+}
+
+build_app_image() {
+  if docker buildx version >/dev/null 2>&1; then
+    docker buildx build --load --platform linux/amd64 --provenance=false --sbom=false \
+      -t "${IMAGE}" "${ROOT}"
+  else
+    docker build --platform linux/amd64 -t "${IMAGE}" "${ROOT}"
+  fi
 }
 
 build_and_load() {
   echo "== build and load images =="
-  docker build -t "${IMAGE}" "${ROOT}"
-  kind load docker-image "${IMAGE}" --name "${CLUSTER_NAME}"
+  build_app_image
+  load_amd64_archive "${IMAGE}"
   # kind nodes in some environments cannot reach Docker Hub. Load the demo
   # dependencies from the host daemon so the cluster does not sit in ImagePullBackOff.
   pull_and_load postgres:16-alpine
@@ -254,6 +276,10 @@ rolling_restart() {
   echo "total_requests=${total_requests}"
   echo "failed_requests=${failed_requests}"
   echo "rollout_duration_seconds=${duration}"
+  if [[ "${failed_requests}" -ne 0 ]]; then
+    echo "rolling restart dropped ${failed_requests} readiness requests" >&2
+    exit 1
+  fi
 }
 
 main() {
