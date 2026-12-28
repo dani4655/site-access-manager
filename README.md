@@ -242,6 +242,67 @@ Every `audit_log` row stores `seq`, `prev_hash`, and `entry_hash`. `entry_hash` 
 
 Appends take `pg_advisory_xact_lock(481001, 1)` on the request's database connection and hold it until the business transaction ends, so two check-ins cannot both read the same head. The lock and the head read are raw JDBC, so `CheckInStatementCountTest` still counts 9 Hibernate statements. The design, the threat model, and the measured tamper, deletion, forged-checkpoint, and 50-thread results are in [docs/audit-integrity.md](docs/audit-integrity.md). The check-in latency of this chain, measured on the morning-rush k6 run, is in [docs/performance.md](docs/performance.md).
 
+## Audit archive (AWS S3 + Terraform)
+
+The hash chain lives in PostgreSQL. A nightly job can copy the previous UTC day's rows to S3 as gzipped JSONL plus a `manifest.json`. The archive is off unless `APP_AUDIT_ARCHIVE_ENABLED=true`. Dev, the default tests, and `mvn spring-boot:run` do not need AWS credentials. This repository has not been applied to AWS, and nothing here is a live archive.
+
+```mermaid
+flowchart LR
+  db[(PostgreSQL audit_log)]
+  job[Nightly archive job]
+  lock[pg_try_advisory_lock 481003]
+  gzip[audit-events.jsonl.gz]
+  manifest[manifest.json]
+  s3[(S3 Object Lock COMPLIANCE)]
+  verify[Admin verify API and CLI]
+
+  job --> lock
+  lock --> db
+  db --> gzip
+  gzip --> manifest
+  gzip --> s3
+  manifest --> s3
+  s3 --> verify
+```
+
+At 00:15 UTC (`app.audit.archive.cron`) one replica takes session lock `pg_try_advisory_lock(481003, 1)` and exports `[yesterday 00:00Z, today 00:00Z)`. The objects are `<prefix>/<YYYY-MM-DD>/audit-events.jsonl.gz` and `<prefix>/<YYYY-MM-DD>/manifest.json`. The manifest stores `date`, `fromTimestamp`, `toTimestamp`, `recordCount`, `firstHash`, `lastHash`, `previousSegmentLastHash`, and the SHA-256 of the gzipped JSONL. A re-run for the same date downloads the existing pair, checks the checksum, and skips the upload so Object Lock does not see a second write of the same key.
+
+`POST /api/admin/audit-archive/{date}/verify` is `ADMIN` only. It returns `OK` with the verified record count, first and last hash, and previous-segment continuity, or `BROKEN` with the first broken `seq`/`id`, expected hash, actual hash, and reason.
+
+### Why COMPLIANCE and chained manifests
+
+Object Lock in `COMPLIANCE` mode keeps a version until the retention date. Governance mode can be bypassed by a privileged principal; compliance cannot. The writer role in `infra/terraform/audit-archive` can `PutObject`, `GetObject`, and list the archive prefix. It cannot `DeleteObject` or `DeleteObjectVersion`.
+
+Each daily manifest stores `previousSegmentLastHash`. An attacker who rewrites one day's JSONL and recomputes that day's hashes still has to match the previous day's `lastHash`. The chain of manifests is the cross-day check. The in-database chain remains the source of each `entry_hash`.
+
+### LocalStack
+
+These commands talk to LocalStack on this VM. They are not an AWS deployment. Synthetic rows only.
+
+```bash
+docker run --rm -d --name localstack-archive -p 4566:4566 -e SERVICES=s3 localstack/localstack:3.8
+
+export APP_AUDIT_ARCHIVE_ENABLED=true
+export APP_AUDIT_ARCHIVE_BUCKET=site-access-audit-archive-local
+export APP_AUDIT_ARCHIVE_PREFIX=audit-archive
+export APP_AUDIT_ARCHIVE_REGION=us-east-1
+export APP_AUDIT_ARCHIVE_ENDPOINT=http://localhost:4566
+export APP_AUDIT_ARCHIVE_ACCESS_KEY=test
+export APP_AUDIT_ARCHIVE_SECRET_KEY=test
+export AWS_ACCESS_KEY_ID=test
+export AWS_SECRET_ACCESS_KEY=test
+export AWS_REGION=us-east-1
+
+# After the bucket holds a day's segment and manifest:
+mvn -B -Pverify-audit-archive -DskipTests -Daudit.archive.date=2026-12-27 compile exec:java
+```
+
+On this VM, LocalStack 3.8 held two synthetic chained days. The Maven CLI for `2026-12-26` printed `status=OK`, `verifiedRecordCount=3`, `previousSegmentContinuity=ABSENT`, `lastHash=53f383cbaebc9bad650c71e0b41392d541b4be320b903b24784c4a9453f04e9e`. The CLI for `2026-12-27` printed `status=OK`, `verifiedRecordCount=2`, `previousSegmentContinuity=OK`, `firstHash=df25d9c9c1f5c2bff9265448ee0b4b47515f9b9373afcaf6d7c2771818bc3fdd`, `lastHash=bb434e270c7b5c1379a0ce54ef4db4a6530aa7bb86e726389dde490ba3a9fec4`. Both processes exited 0.
+
+`mvn -B verify` on this branch ran 84 tests, 0 failures, 0 errors, 0 skipped. `AuditArchiveLocalStackTest` uploaded `2099-06-01` with 3 records (`sha256=d329483f51865e34a371374b1cf301ac3205d2d83d289922daccda472bdf5948`) and `2099-06-02` with 2 records (`sha256=9bd4e3e04f8e239e64746458076184542c0689368005fbac57a30071ff4fe0cb`). A re-run of `2099-06-01` returned `SKIPPED` and left 2 keys under that date. Service verify of those two days returned `OK` with 3 and 2 records; day two reported `previousSegmentContinuity=OK`. `POST /api/admin/audit-archive/2099-06-02/verify` as `admin` returned the same `OK` body. A flipped gzip byte returned `BROKEN` / `segment checksum mismatch` (`expectedHash=02f228da28ad6126d4e6042e389ee9294ca7fab6c912574721e821471df9cf90`, `actualHash=4cc547cd3aebbf9c0c823c74381da6bffa10c3e1832b09e43975bbff3f56d578`). A tampered payload returned `BROKEN` / `hash mismatch` at `firstBrokenSeq=75`, `firstBrokenId=76`. Those figures are from Testcontainers LocalStack and synthetic rows on this VM.
+
+`infra/terraform/audit-archive` is a sketch: Object Lock bucket, versioning, COMPLIANCE retention, rotating KMS key, public-access block, Glacier transition, and the least-privilege role. `terraform fmt -check -recursive`, `terraform init -backend=false`, `terraform validate`, and `tflint` succeeded here. The module was not applied.
+
 ## Domain
 
 ```mermaid
@@ -590,6 +651,7 @@ The emitter is added to the in-process hub before the snapshot is read. Live eve
 - **Idempotency is optional and fail-open.** An `Idempotency-Key` collapses a retry into the stored gate response. A missing key behaves as before. If Redis is down, the gate still decides. See [Idempotency and brute-force protection](#idempotency-and-brute-force-protection).
 - **Login failures are counted per username and, separately, per IP.** Five failures in 15 minutes lock that username. Twenty failures in 15 minutes lock the client IP. Guard tablets often share one NAT address, so one mistyped username must not lock every guard behind it. A successful login before either lock clears that username and the IP window. If Redis is down, login still works and the limiter is skipped.
 - **The audit log is append-only and hash-chained.** Each row's SHA-256 covers the previous hash. Checkpoints are HMAC-SHA256 of the head, with the key outside the database. See [Tamper-evident audit trail](#tamper-evident-audit-trail).
+- **The nightly archive is optional and WORM.** Daily gzip JSONL plus a manifest chained by `previousSegmentLastHash` can land in S3 Object Lock. The job stays off until it is enabled. See [Audit archive (AWS S3 + Terraform)](#audit-archive-aws-s3--terraform).
 - **A muster freezes one roster.** Trigger snapshots the live presence rule at `REPEATABLE READ`, check-off is serialized on the muster row, and SSE is published after commit. See [Emergency muster](#emergency-muster).
 - **Document ids are operational PII.** Guards need them to match a passport or company badge. They are not encrypted here. A production deployment should encrypt that column, limit who can read it, and set a retention period. That work is not done in this repo.
 
@@ -605,6 +667,7 @@ src/main/java/dev/fridman/siteaccess
   web/             controllers, DTOs, problem responses
   job/             permit expiry sweep, audit checkpoints, outbox relay
   audit/           hash chain, canonical bytes, verify
+  audit/archive/   nightly S3 export, manifest chain, verify CLI
 docs/audit-integrity.md           hash chain, checkpoints, what verify detects
 src/main/resources/db/migration   schema
 src/main/resources/db/demo        Helios campus, demo profile only
@@ -612,6 +675,7 @@ perf/                             k6 morning-rush scenario
 docs/performance.md               measured morning-rush before and after, including the hash-chain run
 docs/events.md                    event contract and the detector field mapping
 infra/terraform                   ECS Fargate + RDS, not applied
+infra/terraform/audit-archive     WORM S3 archive sketch, not applied
 charts/site-access-manager        Helm chart, two replicas by default
 scripts/kind-smoke.sh             kind smoke flow and rolling-restart measurement
 ```
