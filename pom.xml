@@ -141,4 +141,30 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <profile>
+      <id>verify-audit-archive</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.codehaus.mojo</groupId>
+            <artifactId>exec-maven-plugin</artifactId>
+            <configuration>
+              <mainClass>dev.fridman.siteaccess.audit.archive.AuditArchiveVerifyCli</mainClass>
+              <arguments>
+                <argument>${audit.archive.date}</argument>
+              </arguments>
+              <systemProperties>
+                <systemProperty>
+                  <key>audit.archive.date</key>
+                  <value>${audit.archive.date}</value>
+                </systemProperty>
+              </systemProperties>
+            </configuration>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
