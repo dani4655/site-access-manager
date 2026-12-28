@@ -114,18 +114,21 @@ public class AuditArchiveService {
         List<AuditArchiveEntry> entries = segments.loadDay(
                 AuditArchiveManifestFactory.startOfUtcDay(date),
                 AuditArchiveManifestFactory.startOfNextUtcDay(date));
-        String previous = previousSegmentLastHash(date);
+        String previous = previousSegmentLastHash(date, entries);
         byte[] gzip = AuditArchiveJsonl.gzip(entries);
         String sha256 = AuditArchiveJsonl.sha256(gzip);
         AuditArchiveManifest manifest = AuditArchiveManifestFactory.create(date, entries, previous, sha256);
         return new PreparedSegment(gzip, manifest, AuditArchiveManifestFactory.toJsonBytes(manifest));
     }
 
-    private String previousSegmentLastHash(LocalDate date) {
+    private String previousSegmentLastHash(LocalDate date, List<AuditArchiveEntry> entries) {
         String previousKey = AuditArchiveKeys.manifestKey(properties.normalizedPrefix(), date.minusDays(1));
         Optional<byte[]> previousManifest = storage.get(previousKey);
         if (previousManifest.isPresent()) {
             return AuditArchiveManifestFactory.fromJsonBytes(previousManifest.get()).lastHash();
+        }
+        if (!entries.isEmpty()) {
+            return entries.get(0).prevHash();
         }
         return segments.lastHashBefore(AuditArchiveManifestFactory.startOfUtcDay(date));
     }

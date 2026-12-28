@@ -94,6 +94,29 @@ jobs:
           name: k6-summary
           path: perf/results/k6-summary.json
 
+  terraform:
+    name: Terraform audit archive
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/terraform/audit-archive
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.9.8
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.55.0
+      - name: Format
+        run: terraform fmt -check -recursive
+      - name: Init
+        run: terraform init -backend=false
+      - name: Validate
+        run: terraform validate
+      - name: Lint
+        run: tflint --init && tflint
+
   docker:
     name: Build image
     runs-on: ubuntu-latest
