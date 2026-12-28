@@ -200,7 +200,7 @@ public class AuditChainStore {
         return entityManager.unwrap(Session.class);
     }
 
-    static Instant readInstant(ResultSet rows, String column) throws SQLException {
+    public static Instant readInstant(ResultSet rows, String column) throws SQLException {
         OffsetDateTime offset = rows.getObject(column, OffsetDateTime.class);
         if (offset != null) {
             return offset.toInstant();

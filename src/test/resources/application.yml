@@ -58,6 +58,8 @@ app:
     hmac-key: test-only-audit-hmac-key-not-a-secret
     checkpoint-every-entries: 100
     checkpoint-every: 5m
+    archive:
+      enabled: false
   muster:
     sse-timeout: 2m
     heartbeat: 15s
