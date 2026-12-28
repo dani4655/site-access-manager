@@ -1,5 +1,6 @@
 package dev.fridman.siteaccess;
 
+import dev.fridman.siteaccess.config.AuditArchiveProperties;
 import dev.fridman.siteaccess.config.AuditIntegrityProperties;
 import dev.fridman.siteaccess.config.IdempotencyProperties;
 import dev.fridman.siteaccess.config.JwtProperties;
@@ -24,6 +25,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
     IdempotencyProperties.class,
     LoginProtectionProperties.class,
     AuditIntegrityProperties.class,
+    AuditArchiveProperties.class,
     MusterProperties.class
 })
 public class SiteAccessApplication {

@@ -120,6 +120,19 @@ app:
     checkpoint-every-entries: ${AUDIT_CHECKPOINT_EVERY_ENTRIES:100}
     checkpoint-every: ${AUDIT_CHECKPOINT_EVERY:5m}
     checkpoint-scan-ms: ${AUDIT_CHECKPOINT_SCAN_MS:15000}
+    archive:
+      # Off unless an operator turns it on. Dev, test, and existing CI never need AWS credentials.
+      enabled: ${APP_AUDIT_ARCHIVE_ENABLED:false}
+      bucket: ${APP_AUDIT_ARCHIVE_BUCKET:}
+      prefix: ${APP_AUDIT_ARCHIVE_PREFIX:audit-archive}
+      region: ${APP_AUDIT_ARCHIVE_REGION:eu-west-1}
+      endpoint: ${APP_AUDIT_ARCHIVE_ENDPOINT:}
+      access-key: ${APP_AUDIT_ARCHIVE_ACCESS_KEY:}
+      secret-key: ${APP_AUDIT_ARCHIVE_SECRET_KEY:}
+      cron: ${APP_AUDIT_ARCHIVE_CRON:0 15 0 * * *}
+      object-lock-retention-days: ${APP_AUDIT_ARCHIVE_RETENTION_DAYS:365}
+      kms-key-id: ${APP_AUDIT_ARCHIVE_KMS_KEY_ID:}
+      path-style-access: ${APP_AUDIT_ARCHIVE_PATH_STYLE:false}
   muster:
     sse-timeout: ${MUSTER_SSE_TIMEOUT:30m}
     heartbeat: ${MUSTER_SSE_HEARTBEAT:15s}
