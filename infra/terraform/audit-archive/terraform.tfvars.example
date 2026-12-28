@@ -1,0 +1,7 @@
+aws_region                  = "eu-west-1"
+name                        = "site-access"
+bucket_name                 = "site-access-audit-archive-example"
+prefix                      = "audit-archive"
+object_lock_retention_days  = 365
+glacier_transition_days     = 90
+trusted_principal_arns      = []
