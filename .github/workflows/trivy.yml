@@ -1,0 +1,87 @@
+name: Trivy
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "31 6 * * 1"
+
+concurrency:
+  group: trivy-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+jobs:
+  image:
+    name: Image scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-trivy
+      - name: Build image
+        run: docker build -t "site-access-manager:${{ github.sha }}" .
+      - name: Scan image to SARIF
+        run: |
+          trivy image \
+            --severity HIGH,CRITICAL \
+            --format sarif \
+            --output trivy-image.sarif \
+            "site-access-manager:${{ github.sha }}"
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+      - name: Fail on HIGH or CRITICAL with a fix
+        run: |
+          trivy image \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 1 \
+            --format table \
+            "site-access-manager:${{ github.sha }}"
+
+  config:
+    name: Config and IaC scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.4
+      - uses: ./.github/actions/setup-trivy
+      - name: Render Helm chart
+        run: bash scripts/render-helm-for-scan.sh /tmp/helm-scan
+      - name: Scan config to SARIF
+        run: |
+          trivy config \
+            --severity HIGH,CRITICAL \
+            --format sarif \
+            --output trivy-config.sarif \
+            .
+          trivy config \
+            --severity HIGH,CRITICAL \
+            --format sarif \
+            --output trivy-helm.sarif \
+            /tmp/helm-scan
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-config.sarif
+          category: trivy-config
+      - uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-helm.sarif
+          category: trivy-helm
+      - name: Fail on HIGH or CRITICAL misconfiguration
+        run: |
+          trivy config --severity HIGH,CRITICAL --exit-code 1 --format table .
+          trivy config --severity HIGH,CRITICAL --exit-code 1 --format table /tmp/helm-scan
+          trivy config \
+            --helm-values charts/site-access-manager/values-kind-demo.yaml \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --format table \
+            charts/site-access-manager
