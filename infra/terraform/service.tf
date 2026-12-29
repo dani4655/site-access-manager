@@ -1,6 +1,6 @@
 resource "aws_ecr_repository" "app" {
   name                 = var.name
-  image_tag_mutability = "MUTABLE"
+  image_tag_mutability = "IMMUTABLE"
 
   image_scanning_configuration {
     scan_on_push = true
@@ -116,6 +116,7 @@ resource "aws_lb" "app" {
   load_balancer_type = "application"
   security_groups    = [aws_security_group.alb.id]
   subnets            = [for subnet in aws_subnet.public : subnet.id]
+  drop_invalid_header_fields = true
 }
 
 resource "aws_lb_target_group" "app" {
