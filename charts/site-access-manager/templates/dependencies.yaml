@@ -34,10 +34,22 @@ spec:
         app.kubernetes.io/component: postgresql
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: postgresql
           image: {{ .Values.dependencies.postgresql.image }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 70
+            {{- include "site-access-manager.restrictedContainerSecurity" . | nindent 12 }}
           ports:
             - containerPort: 5432
           env:
@@ -47,6 +59,8 @@ spec:
               value: {{ .Values.dependencies.postgresql.username | quote }}
             - name: POSTGRES_PASSWORD
               value: {{ .Values.dependencies.postgresql.password | quote }}
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
           readinessProbe:
             exec:
               command: ["pg_isready", "-U", {{ .Values.dependencies.postgresql.username | quote }}, "-d", {{ .Values.dependencies.postgresql.database | quote }}]
@@ -54,8 +68,16 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: data
+          emptyDir: {}
+        - name: run
+          emptyDir: {}
+        - name: tmp
           emptyDir: {}
 {{- end }}
 {{- if .Values.dependencies.redis.enabled }}
@@ -95,16 +117,38 @@ spec:
         app.kubernetes.io/component: redis
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redis
           image: {{ .Values.dependencies.redis.image }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 999
+            {{- include "site-access-manager.restrictedContainerSecurity" . | nindent 12 }}
           ports:
             - containerPort: 6379
           readinessProbe:
             exec:
               command: ["redis-cli", "ping"]
             periodSeconds: 3
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
 {{- end }}
 {{- if .Values.dependencies.kafka.enabled }}
 ---
@@ -143,10 +187,22 @@ spec:
         app.kubernetes.io/component: kafka
         app.kubernetes.io/instance: {{ .Release.Name }}
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        fsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: redpanda
           image: {{ .Values.dependencies.kafka.image }}
           imagePullPolicy: IfNotPresent
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 101
+            {{- include "site-access-manager.restrictedContainerSecurity" . | nindent 12 }}
           command:
             - /usr/bin/rpk
             - redpanda
@@ -171,4 +227,14 @@ spec:
             tcpSocket:
               port: 9092
             periodSeconds: 3
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/redpanda/data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          emptyDir: {}
+        - name: tmp
+          emptyDir: {}
 {{- end }}
