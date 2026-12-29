@@ -106,3 +106,11 @@ redis
 kafka:9092
 {{- end -}}
 {{- end -}}
+
+{{- define "site-access-manager.restrictedContainerSecurity" -}}
+allowPrivilegeEscalation: false
+readOnlyRootFilesystem: true
+capabilities:
+  drop:
+    - ALL
+{{- end -}}
