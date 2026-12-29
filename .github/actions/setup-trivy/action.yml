@@ -1,16 +1,41 @@
 name: Setup Trivy
-description: Install a pinned Trivy release and reuse the vulnerability database cache.
+description: Install a pinned Trivy release with retries, then reuse the binary cache.
 
 inputs:
   version:
-    description: Trivy version to install
+    description: Trivy version to install, without a leading v
     required: false
-    default: v0.77.0
+    default: "0.77.0"
 
 runs:
   using: composite
   steps:
-    - uses: aquasecurity/setup-trivy@v0.3.1
+    - uses: actions/cache@v4
+      id: cache
       with:
-        version: ${{ inputs.version }}
-        cache: true
+        path: ${{ runner.temp }}/trivy-bin
+        key: trivy-bin-${{ inputs.version }}-${{ runner.os }}-${{ runner.arch }}
+    - name: Install Trivy
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TRIVY_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        mkdir -p "${RUNNER_TEMP}/trivy-bin"
+        archive="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
+        url="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}/${archive}"
+        for attempt in 1 2 3 4; do
+          if curl -fsSL --retry 3 --retry-delay 2 -o "${RUNNER_TEMP}/${archive}" "${url}"; then
+            tar -xzf "${RUNNER_TEMP}/${archive}" -C "${RUNNER_TEMP}/trivy-bin" trivy
+            chmod +x "${RUNNER_TEMP}/trivy-bin/trivy"
+            exit 0
+          fi
+          echo "Trivy download failed (attempt ${attempt})"
+          sleep $((attempt * 5))
+        done
+        echo "Could not download Trivy ${TRIVY_VERSION}"
+        exit 1
+    - name: Add Trivy to PATH
+      shell: bash
+      run: echo "${RUNNER_TEMP}/trivy-bin" >> "${GITHUB_PATH}"
