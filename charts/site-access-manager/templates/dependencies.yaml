@@ -221,6 +221,10 @@ spec:
             - PLAINTEXT://0.0.0.0:9092
             - --advertise-kafka-addr
             - PLAINTEXT://kafka:9092
+            - --rpc-addr
+            - 0.0.0.0:33145
+            - --advertise-rpc-addr
+            - kafka:33145
           ports:
             - containerPort: 9092
           readinessProbe:
@@ -230,10 +234,14 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /var/lib/redpanda/data
+            - name: config
+              mountPath: /etc/redpanda
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: data
+          emptyDir: {}
+        - name: config
           emptyDir: {}
         - name: tmp
           emptyDir: {}
