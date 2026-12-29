@@ -447,6 +447,24 @@ Docker must be running. Integration tests start PostgreSQL 16 and Redis 7 with T
 
 `.github/workflows/kind.yml` lints the Helm chart, starts a kind cluster, installs two API replicas, runs the smoke flow in `scripts/kind-smoke.sh`, and measures readiness traffic during `kubectl rollout restart`.
 
+## Security scanning
+
+`.github/workflows/codeql.yml` runs CodeQL for Java. `.github/workflows/trivy.yml` builds the image, scans the image and the rendered Helm chart plus Terraform, uploads SARIF to code scanning, and fails on HIGH or CRITICAL findings that have a fix. `.github/workflows/dependency-audit.yml` runs the same Trivy gate against Maven dependencies. `.github/workflows/sbom.yml` publishes a CycloneDX SBOM. `.github/workflows/gitleaks.yml` scans git history for secrets. Reporting and the accepted-risk list are in [SECURITY.md](SECURITY.md).
+
+These counts are from Trivy 0.77.0 on 2026-12-29, on this VM. HIGH/CRITICAL rows use `--ignore-unfixed`, which is the same fail gate as CI. Image size is `docker images` after `docker build`.
+
+| Check | Before | After |
+| --- | --- | --- |
+| Image HIGH/CRITICAL with a fix | 26 (14 HIGH, 12 CRITICAL) | 5 (2 HIGH, 3 CRITICAL), all listed in `.trivyignore` |
+| Filesystem HIGH/CRITICAL with a fix | 26 (14 HIGH, 12 CRITICAL) | 5, same Spring Framework findings |
+| Helm demo HIGH/CRITICAL misconfigurations | 9 HIGH | 0 |
+| Terraform HIGH/CRITICAL misconfigurations | 9 (5 HIGH, 4 CRITICAL) | 5 (3 HIGH, 2 CRITICAL), listed in `.trivyignore` |
+| Dockerfile misconfigurations | 0 | 0 |
+| Gitleaks findings | 1 | 0 |
+| Image size | 390MB (389585075 bytes) | 327MB (326946338 bytes) |
+
+The remaining image findings are Spring Framework 6.2.19. Trivy names 7.0.9 as the fix, which is Spring Boot 4. `mvn -B verify` after the library bumps ran 72 tests, 0 failures, 0 errors, 0 skipped.
+
 ## Running on Kubernetes
 
 The Helm chart in `charts/site-access-manager` runs two API replicas behind a ClusterIP Service. A rolling update keeps `maxUnavailable: 0`. Each pod has a `preStop` sleep so kube-proxy can drop the endpoint before SIGTERM. The process then shuts down gracefully (`server.shutdown=graceful`, 30s phase timeout). Startup, liveness, and readiness probes call the Actuator groups.
@@ -614,6 +632,8 @@ docs/events.md                    event contract and the detector field mapping
 infra/terraform                   ECS Fargate + RDS, not applied
 charts/site-access-manager        Helm chart, two replicas by default
 scripts/kind-smoke.sh             kind smoke flow and rolling-restart measurement
+SECURITY.md                       vulnerability reporting and the scanning pipeline
+.trivyignore                      accepted-risk findings with expiry dates
 ```
 
 ## License
