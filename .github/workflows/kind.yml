@@ -26,7 +26,7 @@ jobs:
           config: scripts/kind-config.yaml
           wait: 120s
       - name: Install kubectl
-        uses: azure/setup-kubectl@v4
+        uses: azure/setup-kubectl@v5
       - name: Helm lint, smoke, and rolling restart
         env:
           KEEP_CLUSTER: "1"
