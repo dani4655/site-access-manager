@@ -20,6 +20,7 @@ spec:
         {{- include "site-access-manager.selectorLabels" . | nindent 8 }}
     spec:
       serviceAccountName: {{ include "site-access-manager.serviceAccountName" . }}
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
       securityContext:
         runAsNonRoot: true
