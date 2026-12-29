@@ -1,0 +1,20 @@
+title = "site-access-manager"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Documented demo fixtures and Terraform example placeholders. These are not live credentials."
+paths = [
+  '''infra/terraform/terraform\.tfvars\.example''',
+]
+regexes = [
+  '''demo-only-secret-key-32-characters-min''',
+  '''demo-only-audit-hmac-key-not-a-secret''',
+  '''dev-only-secret-change-me-32chars-min!!''',
+  '''test-only-jwt-secret-key-32-characters!!''',
+  '''test-only-audit-hmac-key-not-a-secret''',
+  '''load-only-secret-key-32-characters-min''',
+  '''replace-with-a-unique-secret-at-least-32-chars''',
+  '''replace-with-a-long-password''',
+]
