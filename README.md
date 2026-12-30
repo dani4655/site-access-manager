@@ -690,7 +690,7 @@ security-log-anomaly-detector-webhook: webhook.deliver, POST
 - Export is off by default and in tests. A process with tracing enabled and no collector will retry OTLP export and log the failure.
 - The outbox relay restores context stored on the row. A row written while tracing was off has no `traceparent`, so the publish starts without an upstream parent.
 - Scheduled jobs such as the outbox poll create their own traces when tracing is on.
-- Flyway `V7` adds nullable `traceparent` and `tracestate` columns. Open pull requests #18 and #19 do not add a migration. If another change later claims `V7`, this version has to move.
+- Flyway `V7` adds nullable `traceparent` and `tracestate` columns. `main` already has `V6`, so this is the next version.
 - Nothing in this repository is deployed.
 
 ## Design choices
