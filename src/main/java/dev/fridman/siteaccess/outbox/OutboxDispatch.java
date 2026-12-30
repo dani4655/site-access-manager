@@ -1,6 +1,7 @@
 package dev.fridman.siteaccess.outbox;
 
 import dev.fridman.siteaccess.config.OutboxProperties;
+import dev.fridman.siteaccess.tracing.TraceContext;
 import java.time.Clock;
 import java.time.Instant;
 import org.slf4j.Logger;
@@ -20,16 +21,19 @@ public class OutboxDispatch {
     private final OutboxMessagePublisher publisher;
     private final OutboxProperties properties;
     private final Clock clock;
+    private final TraceContext traces;
 
     public OutboxDispatch(
             OutboxEventRepository events,
             OutboxMessagePublisher publisher,
             OutboxProperties properties,
-            Clock clock) {
+            Clock clock,
+            TraceContext traces) {
         this.events = events;
         this.publisher = publisher;
         this.properties = properties;
         this.clock = clock;
+        this.traces = traces;
     }
 
     @Transactional
@@ -42,7 +46,7 @@ public class OutboxDispatch {
         if (events.existsByStatusAndMessageKeyAndIdLessThan(OutboxStatus.PENDING, event.getMessageKey(), event.getId())) {
             return false;
         }
-        try {
+        try (TraceContext.Scope ignored = traces.restore(event.getTraceparent(), event.getTracestate())) {
             publisher.publish(event);
             event.setStatus(OutboxStatus.SENT);
             event.setSentAt(now);
