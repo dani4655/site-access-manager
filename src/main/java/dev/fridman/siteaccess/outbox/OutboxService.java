@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.domain.GateEvent;
 import dev.fridman.siteaccess.domain.Permit;
+import dev.fridman.siteaccess.tracing.TraceContext;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.UUID;
@@ -19,6 +20,7 @@ public class OutboxService {
     private final OutboxEventRepository events;
     private final ObjectMapper json;
     private final Clock clock;
+    private final TraceContext traces;
 
     @Transactional(propagation = Propagation.MANDATORY)
     public void appendGate(GateEvent event) {
@@ -51,6 +53,9 @@ public class OutboxService {
         Instant now = clock.instant();
         row.setCreatedAt(now);
         row.setNextAttemptAt(now);
+        TraceContext.Captured captured = traces.capture();
+        row.setTraceparent(captured.traceparent());
+        row.setTracestate(captured.tracestate());
         events.save(row);
     }
 
