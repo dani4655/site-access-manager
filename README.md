@@ -656,6 +656,43 @@ The emitter is added to the in-process hub before the snapshot is read. Live eve
 
 `mvn -B verify` on this branch ran 67 tests, 0 failures. `MusterConcurrencyTest` started 8 trigger threads together: 1 created the muster, 7 returned 409, and the site had 1 ACTIVE row. The same class checked off 64 people from 16 threads, 1,024 requests, in 2,885 ms. The final roll was 64 `ACCOUNTED_FOR` and 0 `MISSING`. `MusterSnapshotTimingTest` triggered a muster for 800 synthetic checked-in people; trigger to snapshot response was 113 ms, and the roll headcount was 800. Those timings are from this Testcontainers run on the development VM, not a production deployment.
 
+## Distributed tracing
+
+A gate check-in can be followed as one trace: the HTTP request, the outbox row, the Kafka publish on `site.gate-events`, and the detector consumer. Tracing stays off unless `MANAGEMENT_TRACING_ENABLED=true` and `OTEL_TRACES_EXPORT_ENABLED=true`. Tests keep both flags false.
+
+```mermaid
+sequenceDiagram
+  participant Guard
+  participant SAM as site-access-manager
+  participant Outbox as outbox_event
+  participant Kafka as site.gate-events
+  participant Detector as security-log-anomaly-detector
+  Guard->>SAM: POST /api/v1/gates/check-in
+  SAM->>Outbox: store event and W3C traceparent
+  SAM->>Kafka: publish with traceparent header
+  Kafka->>Detector: consume, score, alert, webhook
+```
+
+The local end-to-end stack lives in the detector repository. With tracing enabled, Jaeger is at <http://localhost:16686>. Search service `site-access-manager`.
+
+The check-in run on this tree printed:
+
+```
+SAM CHECKED_IN permit PRM-2026-10001 gate=Gate A zone=CLEANROOM person=4
+trace_id: cfeb57456f0355d3118b2f0f0e52157c
+site-access-manager: http post /api/v1/gates/check-in, trace.continue
+security-log-anomaly-detector-consumer: kafka.consume, model.score
+security-log-anomaly-detector-webhook: webhook.deliver, POST
+```
+
+### Limitations
+
+- Export is off by default and in tests. A process with tracing enabled and no collector will retry OTLP export and log the failure.
+- The outbox relay restores context stored on the row. A row written while tracing was off has no `traceparent`, so the publish starts without an upstream parent.
+- Scheduled jobs such as the outbox poll create their own traces when tracing is on.
+- Flyway `V7` adds nullable `traceparent` and `tracestate` columns. Open pull requests #18 and #19 do not add a migration. If another change later claims `V7`, this version has to move.
+- Nothing in this repository is deployed.
+
 ## Design choices
 
 - **Request and approval are separate.** A host can book the visit before the contractor has finished induction. The manager is the person who is allowed to say the file is complete.
@@ -684,6 +721,7 @@ src/main/java/dev/fridman/siteaccess
   security/        JWT issue and the filter chain
   web/             controllers, DTOs, problem responses
   job/             permit expiry sweep, audit checkpoints, outbox relay
+  tracing/         W3C capture, restore, and Kafka header inject
   audit/           hash chain, canonical bytes, verify
   audit/archive/   nightly S3 export, manifest chain, verify CLI
 docs/audit-integrity.md           hash chain, checkpoints, what verify detects
