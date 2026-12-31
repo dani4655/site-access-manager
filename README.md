@@ -350,7 +350,7 @@ At the gate the same training and deny checks run again, because a certificate c
 
 ## Stack
 
-Java 21, Spring Boot 3.5, Spring Security (JWT, stateless), Spring Data JPA, Spring Data Redis, Bean Validation, Flyway, PostgreSQL 16, Redis 7, spring-kafka, Kafka 3.9 in KRaft mode, springdoc OpenAPI, Micrometer, JUnit 5, Testcontainers, Docker, GitHub Actions, Terraform (ECS Fargate and RDS).
+Java 21, Spring Boot 4.2, Spring Security (JWT, stateless), Spring Data JPA, Spring Data Redis, Bean Validation, Flyway, PostgreSQL 16, Redis 7, spring-kafka, Kafka 3.9 in KRaft mode, springdoc OpenAPI, Micrometer, JUnit 5, Testcontainers, Docker, GitHub Actions, Terraform (ECS Fargate and RDS).
 
 ## Run the demo
 
@@ -525,6 +525,8 @@ These counts are from Trivy 0.77.0 on 2026-12-29, on this VM. HIGH/CRITICAL rows
 | Image size | 390MB (389585075 bytes) | 327MB (326946338 bytes) |
 
 The remaining image findings are Spring Framework 6.2.19. Trivy names 7.0.9 as the fix, which is Spring Boot 4. `mvn -B verify` after the library bumps ran 72 tests, 0 failures, 0 errors, 0 skipped.
+
+On 2026-12-31, Trivy 0.77.0 scanned `main` and this upgrade with `--ignorefile /dev/null`. HIGH/CRITICAL rows with a fix are the CI fail gate. Before the upgrade, the image and the filesystem each had 5 HIGH/CRITICAL findings with a fix (2 HIGH, 3 CRITICAL), all Spring Framework 6.2.19. Including unfixed findings, each scan had 7 HIGH/CRITICAL rows: CVE-2026-59414 had no fix on `spring-boot-autoconfigure` and `spring-boot-actuator-autoconfigure` 3.5.16. After Spring Boot 4.2.1, both scans reported 0 HIGH/CRITICAL findings, with and without a fix. The Spring CVE entries were removed from `.trivyignore`. `mvn -B verify` on this branch ran 86 tests, 0 failures, 0 errors, 0 skipped. `docker images` reported the rebuilt image as 538MB.
 
 ## Running on Kubernetes
 
