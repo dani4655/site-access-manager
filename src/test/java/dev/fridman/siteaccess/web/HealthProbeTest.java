@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.support.AbstractIntegrationTest;
 import org.junit.jupiter.api.Test;
 
@@ -24,7 +24,7 @@ class HealthProbeTest extends AbstractIntegrationTest {
                 .getResponse()
                 .getContentAsString();
         JsonNode jsonBody = json.readTree(body);
-        System.out.println("PROBE_RESULT path=" + path + " status=" + jsonBody.get("status").asText());
-        assertThat(jsonBody.get("status").asText()).isEqualTo("UP");
+        System.out.println("PROBE_RESULT path=" + path + " status=" + jsonBody.get("status").asString());
+        assertThat(jsonBody.get("status").asString()).isEqualTo("UP");
     }
 }

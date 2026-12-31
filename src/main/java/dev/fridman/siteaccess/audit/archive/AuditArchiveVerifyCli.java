@@ -1,8 +1,5 @@
 package dev.fridman.siteaccess.audit.archive;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import dev.fridman.siteaccess.config.AuditArchiveProperties;
 import java.net.URI;
 import java.time.Clock;
@@ -41,10 +38,7 @@ public final class AuditArchiveVerifyCli {
             AuditArchiveVerificationService verification =
                     new AuditArchiveVerificationService(properties, storage, null);
             AuditArchiveVerification result = verification.verify(date);
-            ObjectMapper json = new ObjectMapper()
-                    .registerModule(new JavaTimeModule())
-                    .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
-            System.out.println(json.writeValueAsString(result));
+            System.out.println(AuditArchiveJson.MAPPER.writeValueAsString(result));
             System.exit(result.intact() ? 0 : 1);
         }
     }

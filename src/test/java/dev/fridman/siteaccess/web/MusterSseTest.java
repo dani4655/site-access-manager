@@ -3,7 +3,7 @@ package dev.fridman.siteaccess.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.support.AbstractIntegrationTest;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
@@ -73,14 +73,14 @@ class MusterSseTest extends AbstractIntegrationTest {
         SseEvent roll = events.stream().filter(event -> "roll-update".equals(event.name)).findFirst().orElseThrow();
         JsonNode rollBody = json.readTree(roll.data);
         assertThat(rollBody.get("personId").asLong()).isEqualTo(visitorId);
-        assertThat(rollBody.get("status").asText()).isEqualTo("ACCOUNTED_FOR");
+        assertThat(rollBody.get("status").asString()).isEqualTo("ACCOUNTED_FOR");
 
         postJson(world.managerToken, "/api/v1/sites/" + world.siteId + "/musters/" + musterId + "/close",
                 Map.of(), status().isOk());
         assertThat(closed.await(15, TimeUnit.SECONDS)).isTrue();
         SseEvent closedEvent = events.stream().filter(event -> "muster-closed".equals(event.name)).findFirst().orElseThrow();
         JsonNode closedBody = json.readTree(closedEvent.data);
-        assertThat(closedBody.get("status").asText()).isEqualTo("CLOSED");
+        assertThat(closedBody.get("status").asString()).isEqualTo("CLOSED");
         assertThat(closedBody.get("compliance").get("accountedCount").asLong()).isEqualTo(1);
         reader.join(5_000);
     }
@@ -129,7 +129,7 @@ class MusterSseTest extends AbstractIntegrationTest {
         postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                 Map.of("note", "Ready"), status().isOk());
         postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.productionId), status().isOk());
         return visitorId;

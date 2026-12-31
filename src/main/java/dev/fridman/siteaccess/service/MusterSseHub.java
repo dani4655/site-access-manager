@@ -1,7 +1,7 @@
 package dev.fridman.siteaccess.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.config.MusterProperties;
 import dev.fridman.siteaccess.web.dto.MusterDtos.MusterResponse;
 import jakarta.annotation.PreDestroy;
@@ -158,7 +158,7 @@ public class MusterSseHub {
     private String write(Object payload) {
         try {
             return json.writeValueAsString(payload);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not serialize muster SSE payload", exception);
         }
     }

@@ -3,8 +3,10 @@ package dev.fridman.siteaccess.web;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.support.AbstractIntegrationTest;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -13,6 +15,7 @@ import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 class MusterSnapshotTimingTest extends AbstractIntegrationTest {
@@ -46,14 +49,20 @@ class MusterSnapshotTimingTest extends AbstractIntegrationTest {
                 insert into gate_event (site_id, person_id, zone_id, event_type, gate_name, occurred_at, recorded_by_id)
                 values (?, ?, ?, 'CHECK_IN', 'Gate A', ?, ?)
                 """,
-                personIds,
-                200,
-                (ps, personId) -> {
-                    ps.setLong(1, world.siteId);
-                    ps.setLong(2, personId);
-                    ps.setLong(3, world.productionId);
-                    ps.setTimestamp(4, Timestamp.from(now));
-                    ps.setLong(5, guardId);
+                new BatchPreparedStatementSetter() {
+                    @Override
+                    public void setValues(PreparedStatement ps, int i) throws SQLException {
+                        ps.setLong(1, world.siteId);
+                        ps.setLong(2, personIds.get(i));
+                        ps.setLong(3, world.productionId);
+                        ps.setTimestamp(4, Timestamp.from(now));
+                        ps.setLong(5, guardId);
+                    }
+
+                    @Override
+                    public int getBatchSize() {
+                        return personIds.size();
+                    }
                 });
 
         long started = System.nanoTime();

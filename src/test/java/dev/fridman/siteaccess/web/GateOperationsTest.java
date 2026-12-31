@@ -39,44 +39,44 @@ class GateOperationsTest extends AbstractIntegrationTest {
                 Map.of("note", "Ready for the gate"), status().isOk());
 
         var admitted = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.cleanroomId,
                 "note", "Escort assigned"), status().isOk());
-        assertThat(admitted.get("outcome").asText()).isEqualTo("CHECKED_IN");
+        assertThat(admitted.get("outcome").asString()).isEqualTo("CHECKED_IN");
         assertThat(admitted.get("warnings").toString()).contains("Escort required");
 
         var roster = getJson(world.guardToken, "/api/v1/sites/" + world.siteId + "/on-site", status().isOk());
         assertThat(roster).hasSize(1);
-        assertThat(roster.get(0).get("permitReference").asText()).isEqualTo(permit.get("reference").asText());
-        assertThat(roster.get(0).get("permitStatus").asText()).isEqualTo("APPROVED");
-        assertThat(roster.get(0).get("currentZoneCode").asText()).isEqualTo("CLEANROOM");
+        assertThat(roster.get(0).get("permitReference").asString()).isEqualTo(permit.get("reference").asString());
+        assertThat(roster.get(0).get("permitStatus").asString()).isEqualTo("APPROVED");
+        assertThat(roster.get(0).get("currentZoneCode").asString()).isEqualTo("CLEANROOM");
         assertThat(roster.get(0).get("zoneCodes").toString()).contains("CLEANROOM");
 
         var duplicate = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A"), status().isOk());
-        assertThat(duplicate.get("outcome").asText()).isEqualTo("DENIED");
-        assertThat(duplicate.get("reasonCode").asText()).isEqualTo("ALREADY_ON_SITE");
+        assertThat(duplicate.get("outcome").asString()).isEqualTo("DENIED");
+        assertThat(duplicate.get("reasonCode").asString()).isEqualTo("ALREADY_ON_SITE");
 
         postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/revoke",
                 Map.of("note", "Work stopped after an alarm"), status().isOk());
         var stillInside = getJson(world.guardToken, "/api/v1/sites/" + world.siteId + "/on-site", status().isOk());
-        assertThat(stillInside.get(0).get("permitStatus").asText()).isEqualTo("REVOKED");
+        assertThat(stillInside.get(0).get("permitStatus").asString()).isEqualTo("REVOKED");
 
         var left = postJson(world.guardToken, "/api/v1/gates/check-out", Map.of(
                 "personId", visitorId,
                 "siteId", world.siteId,
                 "gateName", "Gate A"), status().isOk());
-        assertThat(left.get("outcome").asText()).isEqualTo("CHECKED_OUT");
-        assertThat(left.get("message").asText()).contains("REVOKED");
+        assertThat(left.get("outcome").asString()).isEqualTo("CHECKED_OUT");
+        assertThat(left.get("message").asString()).contains("REVOKED");
         assertThat(getJson(world.guardToken, "/api/v1/sites/" + world.siteId + "/on-site", status().isOk())).isEmpty();
 
         var refused = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A"), status().isOk());
-        assertThat(refused.get("outcome").asText()).isEqualTo("DENIED");
-        assertThat(refused.get("reasonCode").asText()).isEqualTo("PERMIT_NOT_ACTIVE");
+        assertThat(refused.get("outcome").asString()).isEqualTo("DENIED");
+        assertThat(refused.get("reasonCode").asString()).isEqualTo("PERMIT_NOT_ACTIVE");
 
         postJson(world.guardToken, "/api/v1/gates/check-out", Map.of(
                 "personId", visitorId,
@@ -105,10 +105,10 @@ class GateOperationsTest extends AbstractIntegrationTest {
         trainings.saveAll(certificates);
 
         var denied = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate B"), status().isOk());
-        assertThat(denied.get("outcome").asText()).isEqualTo("DENIED");
-        assertThat(denied.get("reasonCode").asText()).isEqualTo("TRAINING_INVALID");
+        assertThat(denied.get("outcome").asString()).isEqualTo("DENIED");
+        assertThat(denied.get("reasonCode").asString()).isEqualTo("TRAINING_INVALID");
     }
 
     @Test
@@ -124,8 +124,8 @@ class GateOperationsTest extends AbstractIntegrationTest {
         postJson(world.managerToken, "/api/v1/permits/" + later.get("id").asLong() + "/approve", Map.of("note", "long visit"), status().isOk());
 
         var expiring = getJson(world.guardToken, "/api/v1/permits/expiring?siteId=" + world.siteId + "&withinHours=48", status().isOk());
-        assertThat(expiring.toString()).contains(soon.get("reference").asText());
-        assertThat(expiring.toString()).doesNotContain(later.get("reference").asText());
+        assertThat(expiring.toString()).contains(soon.get("reference").asString());
+        assertThat(expiring.toString()).doesNotContain(later.get("reference").asString());
 
         Permit permit = permits.findById(soon.get("id").asLong()).orElseThrow();
         permit.setValidFrom(Instant.now().minus(3, ChronoUnit.HOURS));
@@ -134,7 +134,7 @@ class GateOperationsTest extends AbstractIntegrationTest {
 
         assertThat(permitService.expireDue()).isGreaterThanOrEqualTo(1);
         var expired = getJson(world.managerToken, "/api/v1/permits/" + permit.getId(), status().isOk());
-        assertThat(expired.get("status").asText()).isEqualTo("EXPIRED");
+        assertThat(expired.get("status").asString()).isEqualTo("EXPIRED");
 
         var audit = getJson(world.managerToken, "/api/v1/audit?action=PERMIT_EXPIRED&entityId=" + permit.getId(), status().isOk());
         assertThat(audit.get("totalElements").asInt()).isGreaterThanOrEqualTo(1);

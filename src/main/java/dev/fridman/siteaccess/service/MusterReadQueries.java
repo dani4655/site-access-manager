@@ -1,6 +1,8 @@
 package dev.fridman.siteaccess.service;
 
 import dev.fridman.siteaccess.domain.MusterRollStatus;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -8,6 +10,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.BatchPreparedStatementSetter;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -117,19 +120,26 @@ public class MusterReadQueries {
                     muster_id, person_id, last_known_zone_id, checked_in_at, status, late_discovered, version)
                 values (?, ?, ?, ?, 'MISSING', false, 0)
                 """,
-                people,
-                people.size(),
-                (ps, person) -> {
-                    ps.setLong(1, musterId);
-                    ps.setLong(2, person.personId());
-                    if (person.zoneId() == null) {
-                        ps.setObject(3, null);
-                    } else {
-                        ps.setLong(3, person.zoneId());
+                new BatchPreparedStatementSetter() {
+                    @Override
+                    public void setValues(PreparedStatement ps, int i) throws SQLException {
+                        OnSitePerson person = people.get(i);
+                        ps.setLong(1, musterId);
+                        ps.setLong(2, person.personId());
+                        if (person.zoneId() == null) {
+                            ps.setObject(3, null);
+                        } else {
+                            ps.setLong(3, person.zoneId());
+                        }
+                        ps.setObject(4, person.checkedInAt() == null
+                                ? null
+                                : OffsetDateTime.ofInstant(person.checkedInAt(), ZoneOffset.UTC));
                     }
-                    ps.setObject(4, person.checkedInAt() == null
-                            ? null
-                            : OffsetDateTime.ofInstant(person.checkedInAt(), ZoneOffset.UTC));
+
+                    @Override
+                    public int getBatchSize() {
+                        return people.size();
+                    }
                 });
     }
 

@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.support.AbstractIntegrationTest;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -160,7 +160,7 @@ class MusterConcurrencyTest extends AbstractIntegrationTest {
         postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                 Map.of("note", "Ready"), status().isOk());
         postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.productionId), status().isOk());
         return visitorId;

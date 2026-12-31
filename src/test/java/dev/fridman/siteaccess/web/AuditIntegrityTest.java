@@ -5,7 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.audit.AuditChainStore;
 import dev.fridman.siteaccess.audit.AuditCheckpointService;
 import dev.fridman.siteaccess.audit.AuditVerification;
@@ -105,8 +105,8 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
             jdbc.update("UPDATE audit_log SET detail = ? WHERE seq = ?", "tampered-detail", seq);
             JsonNode broken = verify(world.adminToken);
             System.out.println("AUDIT_RESULT tamper " + broken);
-            assertThat(broken.get("status").asText()).isEqualTo(AuditVerification.BROKEN);
-            assertThat(broken.get("reason").asText()).isEqualTo(AuditVerification.HASH_MISMATCH);
+            assertThat(broken.get("status").asString()).isEqualTo(AuditVerification.BROKEN);
+            assertThat(broken.get("reason").asString()).isEqualTo(AuditVerification.HASH_MISMATCH);
             assertThat(broken.get("firstBrokenSeq").asLong()).isEqualTo(seq);
             assertThat(broken.get("entriesChecked").asLong()).isEqualTo(seq - 1);
             assertThat(gauge()).isEqualTo(0d);
@@ -116,7 +116,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
         }
         JsonNode restored = verify(world.adminToken);
         System.out.println("AUDIT_RESULT tamper-restored " + restored);
-        assertThat(restored.get("status").asText()).isEqualTo(AuditVerification.OK);
+        assertThat(restored.get("status").asString()).isEqualTo(AuditVerification.OK);
     }
 
     @Test
@@ -139,8 +139,8 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
             jdbc.execute("ALTER TABLE audit_log ENABLE TRIGGER audit_log_append_only");
             JsonNode broken = verify(world.adminToken);
             System.out.println("AUDIT_RESULT delete " + broken);
-            assertThat(broken.get("status").asText()).isEqualTo(AuditVerification.BROKEN);
-            assertThat(broken.get("reason").asText()).isEqualTo(AuditVerification.GAP);
+            assertThat(broken.get("status").asString()).isEqualTo(AuditVerification.BROKEN);
+            assertThat(broken.get("reason").asString()).isEqualTo(AuditVerification.GAP);
             assertThat(broken.get("firstBrokenSeq").asLong()).isEqualTo(seq);
             assertThat(broken.get("entriesChecked").asLong()).isEqualTo(seq - 1);
             reinsert(row);
@@ -153,7 +153,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
         }
         JsonNode restoredBody = verify(world.adminToken);
         System.out.println("AUDIT_RESULT delete-restored " + restoredBody);
-        assertThat(restoredBody.get("status").asText()).isEqualTo(AuditVerification.OK);
+        assertThat(restoredBody.get("status").asString()).isEqualTo(AuditVerification.OK);
     }
 
     @Test
@@ -166,7 +166,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
                 "SELECT signature FROM audit_checkpoint WHERE head_seq = ?", String.class, head);
         JsonNode intact = verify(world.adminToken);
         System.out.println("AUDIT_RESULT checkpoint-before " + intact);
-        assertThat(intact.get("status").asText()).isEqualTo(AuditVerification.OK);
+        assertThat(intact.get("status").asString()).isEqualTo(AuditVerification.OK);
 
         jdbc.execute("ALTER TABLE audit_checkpoint DISABLE TRIGGER audit_checkpoint_append_only");
         try {
@@ -177,8 +177,8 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
             jdbc.execute("ALTER TABLE audit_checkpoint ENABLE TRIGGER audit_checkpoint_append_only");
             JsonNode broken = verify(world.adminToken);
             System.out.println("AUDIT_RESULT checkpoint " + broken);
-            assertThat(broken.get("status").asText()).isEqualTo(AuditVerification.BROKEN);
-            assertThat(broken.get("reason").asText()).isEqualTo(AuditVerification.CHECKPOINT_MISMATCH);
+            assertThat(broken.get("status").asString()).isEqualTo(AuditVerification.BROKEN);
+            assertThat(broken.get("reason").asString()).isEqualTo(AuditVerification.CHECKPOINT_MISMATCH);
             assertThat(broken.get("firstBrokenSeq").asLong()).isEqualTo(head);
             assertThat(broken.get("entriesChecked").asLong()).isEqualTo(intact.get("entriesChecked").asLong());
             assertThat(gauge()).isEqualTo(0d);
@@ -189,7 +189,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
         }
         JsonNode restored = verify(world.adminToken);
         System.out.println("AUDIT_RESULT checkpoint-restored " + restored);
-        assertThat(restored.get("status").asText()).isEqualTo(AuditVerification.OK);
+        assertThat(restored.get("status").asString()).isEqualTo(AuditVerification.OK);
         assertThat(gauge()).isEqualTo(1d);
     }
 
@@ -207,7 +207,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
             if (i < half) {
                 postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                         Map.of("note", "Ready " + i), status().isOk());
-                references.add(permit.get("reference").asText());
+                references.add(permit.get("reference").asString());
             } else {
                 requested.add(permit.get("id").asLong());
             }
@@ -225,7 +225,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
                             "permitReference", reference,
                             "gateName", "Gate A",
                             "zoneId", world.productionId), status().isOk());
-                    return admitted.get("outcome").asText();
+                    return admitted.get("outcome").asString();
                 }));
             }
             for (Long permitId : requested) {
@@ -266,7 +266,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
         JsonNode alias = verifyAlias(world.adminToken);
         System.out.println("AUDIT_RESULT parallel " + verified
                 + " rows=" + rows + " distinct=" + distinct + " min=" + min + " max=" + max);
-        assertThat(verified.get("status").asText()).isEqualTo(AuditVerification.OK);
+        assertThat(verified.get("status").asString()).isEqualTo(AuditVerification.OK);
         assertThat(verified.get("entriesChecked").asLong()).isEqualTo(rows);
         assertThat(alias.get("entriesChecked").asLong()).isEqualTo(rows);
         assertThat(distinct).isEqualTo(rows);
@@ -288,7 +288,7 @@ class AuditIntegrityTest extends AbstractIntegrationTest {
                         .header("Authorization", "Bearer " + world.managerToken))
                 .andExpect(status().isOk());
         JsonNode body = verify(world.adminToken);
-        assertThat(body.get("status").asText()).isEqualTo(AuditVerification.OK);
+        assertThat(body.get("status").asString()).isEqualTo(AuditVerification.OK);
     }
 
     private JsonNode verify(String token) throws Exception {

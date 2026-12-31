@@ -36,14 +36,14 @@ class WatchlistFlowTest extends AbstractIntegrationTest {
                         .header("Authorization", "Bearer " + world.managerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"note\":\"try again\"}"))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.blockers[*].code", hasItem("WATCHLIST_DENY")));
 
         postJson(world.managerToken, "/api/v1/watchlist/" + entry.get("id").asLong() + "/deactivate",
                 Map.of("note", "Identity confirmed with the host company"), status().isOk());
         var approved = postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                 Map.of("note", "Cleared"), status().isOk());
-        assertThat(approved.get("status").asText()).isEqualTo("APPROVED");
+        assertThat(approved.get("status").asString()).isEqualTo("APPROVED");
 
         postJson(world.managerToken, "/api/v1/watchlist", Map.of(
                 "personId", visitorId,
@@ -51,10 +51,10 @@ class WatchlistFlowTest extends AbstractIntegrationTest {
                 "reason", "New information after approval",
                 "activeFrom", Instant.now().minusSeconds(30).toString()), status().isCreated());
         var denied = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate B"), status().isOk());
-        assertThat(denied.get("outcome").asText()).isEqualTo("DENIED");
-        assertThat(denied.get("reasonCode").asText()).isEqualTo("WATCHLIST_DENY");
+        assertThat(denied.get("outcome").asString()).isEqualTo("DENIED");
+        assertThat(denied.get("reasonCode").asString()).isEqualTo("WATCHLIST_DENY");
 
         var report = getJson(world.managerToken, "/api/v1/sites/" + world.siteId + "/gate-activity", status().isOk());
         assertThat(report.get("denialReasons").toString()).contains("WATCHLIST_DENY");
@@ -79,11 +79,11 @@ class WatchlistFlowTest extends AbstractIntegrationTest {
         assertThat(approved.get("advisories").toString()).contains("Unescorted");
 
         postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.lobbyId), status().isOk());
         var roster = getJson(world.guardToken, "/api/v1/sites/" + world.siteId + "/on-site", status().isOk());
-        assertThat(roster.get(0).get("watchSeverity").asText()).isEqualTo("WATCH");
-        assertThat(roster.get(0).get("watchReason").asText()).contains("corridor");
+        assertThat(roster.get(0).get("watchSeverity").asString()).isEqualTo("WATCH");
+        assertThat(roster.get(0).get("watchReason").asString()).contains("corridor");
     }
 }

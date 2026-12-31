@@ -1,6 +1,6 @@
 package dev.fridman.siteaccess.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import dev.fridman.siteaccess.config.JwtProperties;
 import dev.fridman.siteaccess.web.error.ApiErrors;

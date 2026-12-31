@@ -9,7 +9,8 @@ import static org.mockito.Mockito.reset;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.domain.GateEventType;
 import dev.fridman.siteaccess.repository.GateEventRepository;
 import dev.fridman.siteaccess.service.GateService;
@@ -131,11 +132,11 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
         postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                 Map.of("note", "Ready for the gate"), status().isOk());
         postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.productionId), status().isOk());
         postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.productionId), status().isOk());
 
@@ -154,31 +155,31 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
         assertThat(eventTypes(gate)).containsExactly(SiteEventPayload.GATE_ENTRY, SiteEventPayload.GATE_DENIED);
         JsonNode entry = json.readTree(gate.get(0).value());
         assertThat(entry.get("schemaVersion").asInt()).isEqualTo(1);
-        assertThat(entry.get("result").asText()).isEqualTo("granted");
-        assertThat(entry.get("siteZone").asText()).isEqualTo("PRODUCTION");
-        assertThat(entry.get("readerId").asText()).isEqualTo("Gate A");
-        assertThat(entry.get("personRef").asText()).isEqualTo(key);
-        assertThat(entry.get("personType").asText()).isEqualTo("visitor");
-        assertThat(entry.get("zoneSensitivity").asText()).isEqualTo("medium");
+        assertThat(entry.get("result").asString()).isEqualTo("granted");
+        assertThat(entry.get("siteZone").asString()).isEqualTo("PRODUCTION");
+        assertThat(entry.get("readerId").asString()).isEqualTo("Gate A");
+        assertThat(entry.get("personRef").asString()).isEqualTo(key);
+        assertThat(entry.get("personType").asString()).isEqualTo("visitor");
+        assertThat(entry.get("zoneSensitivity").asString()).isEqualTo("medium");
         assertThat(entry.get("reason").isNull()).isTrue();
-        assertThat(entry.get("occurredAt").asText()).isNotBlank();
-        assertThat(header(gate.get(0))).isEqualTo(entry.get("eventId").asText());
+        assertThat(entry.get("occurredAt").asString()).isNotBlank();
+        assertThat(header(gate.get(0))).isEqualTo(entry.get("eventId").asString());
         assertThat(gate.get(0).key()).isEqualTo(key);
 
         JsonNode denied = json.readTree(gate.get(1).value());
-        assertThat(denied.get("result").asText()).isEqualTo("denied");
-        assertThat(denied.get("reason").asText()).isEqualTo("ALREADY_ON_SITE");
-        assertThat(header(gate.get(1))).isEqualTo(denied.get("eventId").asText());
+        assertThat(denied.get("result").asString()).isEqualTo("denied");
+        assertThat(denied.get("reason").asString()).isEqualTo("ALREADY_ON_SITE");
+        assertThat(header(gate.get(1))).isEqualTo(denied.get("eventId").asString());
 
         List<ConsumerRecord<String, String>> permits = recordsFor(
                 EventTopics.PERMIT_EVENTS, key, 2, Duration.ofSeconds(20));
         assertThat(eventTypes(permits)).containsExactly(
                 SiteEventPayload.PERMIT_REQUESTED, SiteEventPayload.PERMIT_APPROVED);
         JsonNode approved = json.readTree(permits.get(1).value());
-        assertThat(approved.get("result").asText()).isEqualTo("approved");
+        assertThat(approved.get("result").asString()).isEqualTo("approved");
         assertThat(approved.get("readerId").isNull()).isTrue();
-        assertThat(approved.get("reason").asText()).isEqualTo("Ready for the gate");
-        assertThat(header(permits.get(1))).isEqualTo(approved.get("eventId").asText());
+        assertThat(approved.get("reason").asString()).isEqualTo("Ready for the gate");
+        assertThat(header(permits.get(1))).isEqualTo(approved.get("eventId").asString());
     }
 
     @Test
@@ -198,7 +199,7 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
         drainUntilQuiet();
 
         String key = Long.toString(visitorId);
-        CheckInRequest request = new CheckInRequest(permit.get("reference").asText(), "Gate A", world.productionId, null);
+        CheckInRequest request = new CheckInRequest(permit.get("reference").asString(), "Gate A", world.productionId, null);
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 "guard-" + world.suffix,
                 "n/a",
@@ -240,7 +241,7 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
         postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                 Map.of("note", "Ready for the gate"), status().isOk());
         postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.productionId), status().isOk());
 
@@ -312,7 +313,7 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
         drainUntilQuiet();
 
         postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.productionId), status().isOk());
 
@@ -336,7 +337,7 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
         assertThat(waiting.getAttempts()).isEqualTo(1);
         assertThat(waiting.getSentAt()).isNull();
         assertThat(waiting.getLastError()).contains("simulated broker failure");
-        assertThat(json.readTree(waiting.getPayload()).get("eventId").asText()).isEqualTo(eventId.toString());
+        assertThat(json.readTree(waiting.getPayload()).get("eventId").asString()).isEqualTo(eventId.toString());
 
         drainUntilQuiet();
 
@@ -348,8 +349,8 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
         List<ConsumerRecord<String, String>> records = recordsFor(EventTopics.GATE_EVENTS, key, 1, Duration.ofSeconds(20));
         assertThat(records).hasSize(1);
         assertThat(header(records.getFirst())).isEqualTo(eventId.toString());
-        assertThat(json.readTree(records.getFirst().value()).get("eventId").asText()).isEqualTo(eventId.toString());
-        assertThat(json.readTree(records.getFirst().value()).get("eventType").asText()).isEqualTo(SiteEventPayload.GATE_ENTRY);
+        assertThat(json.readTree(records.getFirst().value()).get("eventId").asString()).isEqualTo(eventId.toString());
+        assertThat(json.readTree(records.getFirst().value()).get("eventType").asString()).isEqualTo(SiteEventPayload.GATE_ENTRY);
     }
 
     private double metric(String name) throws Exception {
@@ -389,10 +390,10 @@ class OutboxRelayIntegrationTest extends AbstractIntegrationTest {
     }
 
     private static List<String> eventTypes(List<ConsumerRecord<String, String>> records) throws Exception {
-        com.fasterxml.jackson.databind.ObjectMapper mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        ObjectMapper mapper = new ObjectMapper();
         List<String> types = new ArrayList<>();
         for (ConsumerRecord<String, String> record : records) {
-            types.add(mapper.readTree(record.value()).get("eventType").asText());
+            types.add(mapper.readTree(record.value()).get("eventType").asString());
         }
         return types;
     }

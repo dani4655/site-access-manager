@@ -1,6 +1,6 @@
 package dev.fridman.siteaccess.web;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.service.GateIdempotencyStore;
 import dev.fridman.siteaccess.service.GateIdempotencyStore.Decision;
 import dev.fridman.siteaccess.service.ProtectionMetrics;

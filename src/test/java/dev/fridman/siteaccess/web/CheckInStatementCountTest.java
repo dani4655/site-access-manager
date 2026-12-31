@@ -41,10 +41,10 @@ class CheckInStatementCountTest extends AbstractIntegrationTest {
         try {
             statistics.clear();
             var admitted = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                    "permitReference", permit.get("reference").asText(),
+                    "permitReference", permit.get("reference").asString(),
                     "gateName", "Gate A",
                     "zoneId", world.productionId), status().isOk());
-            assertThat(admitted.get("outcome").asText()).isEqualTo("CHECKED_IN");
+            assertThat(admitted.get("outcome").asString()).isEqualTo("CHECKED_IN");
             assertThat(statistics.getPrepareStatementCount()).isEqualTo(CHECK_IN_STATEMENTS);
         } finally {
             statistics.setStatisticsEnabled(false);

@@ -1,8 +1,8 @@
 package dev.fridman.siteaccess.audit;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -86,7 +86,7 @@ public class AuditCanonicalSerializer {
                 if (node.isObject() || node.isArray()) {
                     return writeNode(node);
                 }
-            } catch (JsonProcessingException ignored) {
+            } catch (JacksonException ignored) {
                 // Stored text that only looks like JSON stays a JSON string.
             }
         }
@@ -130,8 +130,8 @@ public class AuditCanonicalSerializer {
         if (node == null || node.isNull() || node.isMissingNode()) {
             return "null";
         }
-        if (node.isTextual()) {
-            return jsonString(node.textValue());
+        if (node.isString()) {
+            return jsonString(node.stringValue());
         }
         if (node.isBoolean()) {
             return node.booleanValue() ? "true" : "false";
@@ -153,7 +153,7 @@ public class AuditCanonicalSerializer {
         }
         if (node.isObject()) {
             List<String> names = new ArrayList<>();
-            node.fieldNames().forEachRemaining(names::add);
+            names.addAll(node.propertyNames());
             names.sort(Comparator.naturalOrder());
             StringBuilder body = new StringBuilder();
             body.append('{');

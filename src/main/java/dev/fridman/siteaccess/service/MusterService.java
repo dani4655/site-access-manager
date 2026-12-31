@@ -39,9 +39,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import lombok.RequiredArgsConstructor;
-import org.springframework.dao.CannotAcquireLockException;
-import org.springframework.dao.CannotSerializeTransactionException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -93,10 +92,10 @@ public class MusterService {
         tx.setIsolationLevel(TransactionDefinition.ISOLATION_REPEATABLE_READ);
         try {
             return tx.execute(status -> triggerInTransaction(siteId, request));
-        } catch (CannotAcquireLockException | CannotSerializeTransactionException | DataIntegrityViolationException conflict) {
+        } catch (PessimisticLockingFailureException | DataIntegrityViolationException conflict) {
             try {
                 return tx.execute(status -> triggerInTransaction(siteId, request));
-            } catch (CannotAcquireLockException | CannotSerializeTransactionException | DataIntegrityViolationException retry) {
+            } catch (PessimisticLockingFailureException | DataIntegrityViolationException retry) {
                 throw new ConflictException("An active muster already exists for this site");
             }
         }
