@@ -1,20 +1,6 @@
 # Accepted-risk findings. Each entry has a reason and an expiry.
 # Revisit before the expiry date; expired entries start failing the scan again.
 
-# Spring Framework 6.2.19 is the last 6.2 release on Maven Central.
-# Trivy lists the fix as 7.0.9, which is the Spring Boot 4 line.
-# This service stays on Boot 3.5.16 until that migration is done.
-CVE-2026-59282 exp:2027-03-31
-CVE-2026-47889 exp:2027-03-31
-CVE-2026-47884 exp:2027-03-31
-CVE-2026-47890 exp:2027-03-31
-CVE-2026-59313 exp:2027-03-31
-
-# Spring Boot 3.5.16 is the last public 3.5 release. CVE-2026-59414 has no
-# OSS 3.5 patch. ignore-unfixed already keeps it out of the fail gate;
-# it is listed here so the accepted risk is explicit.
-CVE-2026-59414 exp:2027-03-31
-
 # The Terraform in infra/ is an undeployed sketch. HTTPS needs a certificate
 # that this repository does not own. The public ALB, public task IPs, and
 # HTTPS egress from Fargate are how that sketch reaches ECR and CloudWatch.
