@@ -27,14 +27,14 @@ class PermitLifecycleTest extends AbstractIntegrationTest {
                 List.of(world.cleanroomId),
                 Instant.now().plus(6, ChronoUnit.HOURS));
         long permitId = requested.get("id").asLong();
-        assertThat(requested.get("status").asText()).isEqualTo("REQUESTED");
-        assertThat(requested.get("reference").asText()).startsWith("PRM-");
+        assertThat(requested.get("status").asString()).isEqualTo("REQUESTED");
+        assertThat(requested.get("reference").asString()).startsWith("PRM-");
 
         mockMvc.perform(post("/api/v1/permits/" + permitId + "/approve")
                         .header("Authorization", "Bearer " + world.managerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"note\":\"checked the file\"}"))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.blockers[*].code", hasItem("TRAINING_SITE_INDUCTION")))
                 .andExpect(jsonPath("$.blockers[*].code", hasItem("TRAINING_RESTRICTED_AREA")));
 
@@ -46,14 +46,14 @@ class PermitLifecycleTest extends AbstractIntegrationTest {
                         .header("Authorization", "Bearer " + world.managerToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"note\":\"induction only\"}"))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.blockers[*].code", hasItem("TRAINING_RESTRICTED_AREA")));
 
         train(world.managerToken, visitorId, "RESTRICTED_AREA", LocalDate.now().plusDays(20));
         var approved = postJson(world.managerToken, "/api/v1/permits/" + permitId + "/approve",
                 java.util.Map.of("note", "Certificates cover the visit"), status().isOk());
-        assertThat(approved.get("status").asText()).isEqualTo("APPROVED");
-        assertThat(approved.get("decidedBy").asText()).contains("manager-");
+        assertThat(approved.get("status").asString()).isEqualTo("APPROVED");
+        assertThat(approved.get("decidedBy").asString()).contains("manager-");
 
         mockMvc.perform(post("/api/v1/permits/" + permitId + "/approve")
                         .header("Authorization", "Bearer " + world.managerToken)
@@ -115,7 +115,7 @@ class PermitLifecycleTest extends AbstractIntegrationTest {
 
         var rejected = postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/reject",
                 java.util.Map.of("note", "Visit no longer required"), status().isOk());
-        assertThat(rejected.get("status").asText()).isEqualTo("REJECTED");
+        assertThat(rejected.get("status").asString()).isEqualTo("REJECTED");
 
         mockMvc.perform(post("/api/v1/permits")
                         .header("Authorization", "Bearer " + world.managerToken)
@@ -137,7 +137,7 @@ class PermitLifecycleTest extends AbstractIntegrationTest {
                                 Instant.now().toString(),
                                 Instant.now().plus(2, ChronoUnit.HOURS).toString(),
                                 world.lobbyId)))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.blockers[*].code", hasItem("SUBJECT_IS_EMPLOYEE")));
     }
 }

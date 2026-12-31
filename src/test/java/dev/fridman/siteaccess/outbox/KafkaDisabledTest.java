@@ -37,6 +37,6 @@ class KafkaDisabledTest extends AbstractIntegrationTest {
         assertThat(row.getStatus()).isEqualTo(OutboxStatus.PENDING);
         assertThat(row.getTopic()).isEqualTo(EventTopics.PERMIT_EVENTS);
         assertThat(row.getEventType()).isEqualTo(SiteEventPayload.PERMIT_REQUESTED);
-        assertThat(json.readTree(row.getPayload()).get("eventId").asText()).isEqualTo(row.getEventId().toString());
+        assertThat(json.readTree(row.getPayload()).get("eventId").asString()).isEqualTo(row.getEventId().toString());
     }
 }

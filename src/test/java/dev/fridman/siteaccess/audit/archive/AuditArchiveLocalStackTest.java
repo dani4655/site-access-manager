@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.audit.AuditCanonicalSerializer;
 import dev.fridman.siteaccess.audit.AuditChainRecord;
 import dev.fridman.siteaccess.support.AbstractIntegrationTest;
@@ -22,8 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
-import org.testcontainers.containers.localstack.LocalStackContainer;
-import org.testcontainers.containers.localstack.LocalStackContainer.Service;
+import org.testcontainers.localstack.LocalStackContainer;
 import org.testcontainers.utility.DockerImageName;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
@@ -53,7 +52,7 @@ class AuditArchiveLocalStackTest extends AbstractIntegrationTest {
     @SuppressWarnings("resource")
     static final LocalStackContainer LOCALSTACK = new LocalStackContainer(
             DockerImageName.parse("localstack/localstack:3.8"))
-            .withServices(Service.S3);
+            .withServices("s3");
 
     static {
         LOCALSTACK.start();
@@ -65,7 +64,7 @@ class AuditArchiveLocalStackTest extends AbstractIntegrationTest {
         registry.add("app.audit.archive.bucket", () -> BUCKET);
         registry.add("app.audit.archive.prefix", () -> PREFIX);
         registry.add("app.audit.archive.region", LOCALSTACK::getRegion);
-        registry.add("app.audit.archive.endpoint", () -> LOCALSTACK.getEndpointOverride(Service.S3).toString());
+        registry.add("app.audit.archive.endpoint", () -> LOCALSTACK.getEndpoint().toString());
         registry.add("app.audit.archive.access-key", LOCALSTACK::getAccessKey);
         registry.add("app.audit.archive.secret-key", LOCALSTACK::getSecretKey);
         registry.add("app.audit.archive.path-style-access", () -> "true");
@@ -89,7 +88,7 @@ class AuditArchiveLocalStackTest extends AbstractIntegrationTest {
     @BeforeAll
     void createLockedBucket() {
         s3 = S3Client.builder()
-                .endpointOverride(URI.create(LOCALSTACK.getEndpointOverride(Service.S3).toString()))
+                .endpointOverride(LOCALSTACK.getEndpoint())
                 .region(Region.of(LOCALSTACK.getRegion()))
                 .forcePathStyle(true)
                 .credentialsProvider(StaticCredentialsProvider.create(
@@ -152,9 +151,9 @@ class AuditArchiveLocalStackTest extends AbstractIntegrationTest {
         String admin = login("admin", "TestAdmin#1");
         JsonNode api = postJson(admin, "/api/admin/audit-archive/" + DAY_TWO + "/verify", null, status().isOk());
         System.out.println("AUDIT_ARCHIVE_IT api=" + api);
-        assertThat(api.get("status").asText()).isEqualTo(AuditArchiveVerification.OK);
+        assertThat(api.get("status").asString()).isEqualTo(AuditArchiveVerification.OK);
         assertThat(api.get("verifiedRecordCount").asLong()).isEqualTo(2);
-        assertThat(api.get("previousSegmentContinuity").asText()).isEqualTo(AuditArchiveVerification.CONTINUITY_OK);
+        assertThat(api.get("previousSegmentContinuity").asString()).isEqualTo(AuditArchiveVerification.CONTINUITY_OK);
 
         World world = newWorld();
         mockMvc.perform(post("/api/admin/audit-archive/" + DAY_ONE + "/verify")
@@ -226,7 +225,7 @@ class AuditArchiveLocalStackTest extends AbstractIntegrationTest {
 
         String admin = login("admin", "TestAdmin#1");
         JsonNode api = postJson(admin, "/api/admin/audit-archive/" + day + "/verify", null, status().isOk());
-        assertThat(api.get("status").asText()).isEqualTo(AuditArchiveVerification.BROKEN);
+        assertThat(api.get("status").asString()).isEqualTo(AuditArchiveVerification.BROKEN);
         assertThat(api.get("firstBrokenSeq").asLong()).isEqualTo(broken.seq());
     }
 

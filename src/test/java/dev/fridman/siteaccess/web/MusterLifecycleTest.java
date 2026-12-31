@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.audit.AuditVerification;
 import dev.fridman.siteaccess.outbox.EventTopics;
 import dev.fridman.siteaccess.outbox.MusterEventPayload;
@@ -40,10 +40,10 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
         var deniedPermit = requestPermit(world.hostToken, world, deniedId, List.of(world.productionId),
                 Instant.now().plus(6, ChronoUnit.HOURS));
         var refused = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", deniedPermit.get("reference").asText(),
+                "permitReference", deniedPermit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", world.productionId), status().isOk());
-        assertThat(refused.get("outcome").asText()).isEqualTo("DENIED");
+        assertThat(refused.get("outcome").asString()).isEqualTo("DENIED");
 
         postJson(world.guardToken, "/api/v1/gates/check-out", Map.of(
                 "personId", leaves.personId,
@@ -52,13 +52,13 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
 
         JsonNode muster = postJson(world.managerToken, "/api/v1/sites/" + world.siteId + "/musters",
                 Map.of("reason", "Fire alarm in the production hall"), status().isCreated());
-        assertThat(muster.get("status").asText()).isEqualTo("ACTIVE");
+        assertThat(muster.get("status").asString()).isEqualTo("ACTIVE");
         assertThat(muster.get("totalHeadcount").asInt()).isEqualTo(1);
         assertThat(muster.get("summary").get("missing").asLong()).isEqualTo(1);
         assertThat(muster.get("entries")).hasSize(1);
         assertThat(muster.get("entries").get(0).get("personId").asLong()).isEqualTo(stays.personId);
-        assertThat(muster.get("entries").get(0).get("status").asText()).isEqualTo("MISSING");
-        assertThat(muster.get("entries").get(0).get("zoneCode").asText()).isEqualTo("PRODUCTION");
+        assertThat(muster.get("entries").get(0).get("status").asString()).isEqualTo("MISSING");
+        assertThat(muster.get("entries").get(0).get("zoneCode").asString()).isEqualTo("PRODUCTION");
 
         JsonNode missing = getJson(world.guardToken,
                 "/api/v1/sites/" + world.siteId + "/musters/" + muster.get("id").asLong() + "?status=MISSING&zone=PRODUCTION",
@@ -67,7 +67,7 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
 
         JsonNode conflict = postJson(world.managerToken, "/api/v1/sites/" + world.siteId + "/musters",
                 Map.of("reason", "Second alarm"), status().isConflict());
-        assertThat(conflict.get("detail").asText()).contains("active muster");
+        assertThat(conflict.get("detail").asString()).contains("active muster");
     }
 
     @Test
@@ -85,7 +85,7 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
                 "musterPoint", "Assembly North",
                 "notes", "Needs escort"), status().isOk());
         assertThat(first.get("replayed").asBoolean()).isFalse();
-        assertThat(first.get("entry").get("status").asText()).isEqualTo("ASSISTANCE_NEEDED");
+        assertThat(first.get("entry").get("status").asString()).isEqualTo("ASSISTANCE_NEEDED");
 
         JsonNode replay = postJson(world.guardToken, checkOff, Map.of(
                 "personId", person.personId,
@@ -100,7 +100,7 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
                 "status", "ACCOUNTED_FOR",
                 "musterPoint", "Assembly North",
                 "notes", "Escort arrived"), status().isOk());
-        assertThat(upgraded.get("entry").get("status").asText()).isEqualTo("ACCOUNTED_FOR");
+        assertThat(upgraded.get("entry").get("status").asString()).isEqualTo("ACCOUNTED_FOR");
         assertThat(upgraded.get("summary").get("accounted").asLong()).isEqualTo(1);
         assertThat(upgraded.get("summary").get("assistanceNeeded").asLong()).isZero();
 
@@ -115,7 +115,7 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
         JsonNode closed = postJson(world.managerToken,
                 "/api/v1/sites/" + world.siteId + "/musters/" + musterId + "/close",
                 Map.of(), status().isOk());
-        assertThat(closed.get("status").asText()).isEqualTo("CLOSED");
+        assertThat(closed.get("status").asString()).isEqualTo("CLOSED");
         assertThat(closed.get("accountedCount").asLong()).isEqualTo(2);
         assertThat(closed.get("unaccountedCount").asLong()).isZero();
         assertThat(closed.get("assistanceEvents").asLong()).isEqualTo(1);
@@ -131,7 +131,7 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
                 .andExpect(status().isConflict());
 
         JsonNode verified = getJson(world.adminToken, "/api/v1/audit/verify", status().isOk());
-        assertThat(verified.get("status").asText()).isEqualTo(AuditVerification.OK);
+        assertThat(verified.get("status").asString()).isEqualTo(AuditVerification.OK);
 
         List<OutboxEvent> musterRows = outbox.findAll().stream()
                 .filter(row -> EventTopics.MUSTER_EVENTS.equals(row.getTopic()))
@@ -215,10 +215,10 @@ class MusterLifecycleTest extends AbstractIntegrationTest {
         postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                 Map.of("note", "Ready"), status().isOk());
         var admitted = postJson(world.guardToken, "/api/v1/gates/check-in", Map.of(
-                "permitReference", permit.get("reference").asText(),
+                "permitReference", permit.get("reference").asString(),
                 "gateName", "Gate A",
                 "zoneId", zoneId), status().isOk());
-        assertThat(admitted.get("outcome").asText()).isEqualTo("CHECKED_IN");
+        assertThat(admitted.get("outcome").asString()).isEqualTo("CHECKED_IN");
         return new Admitted(visitorId);
     }
 

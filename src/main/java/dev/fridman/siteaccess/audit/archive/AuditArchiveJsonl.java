@@ -1,8 +1,8 @@
 package dev.fridman.siteaccess.audit.archive;
 
 import com.fasterxml.jackson.annotation.JsonPropertyOrder;
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.audit.AuditCanonicalSerializer;
 import dev.fridman.siteaccess.audit.AuditHasher;
 import java.io.ByteArrayInputStream;
@@ -26,7 +26,7 @@ import java.util.zip.GZIPOutputStream;
  */
 public final class AuditArchiveJsonl {
 
-    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final ObjectMapper JSON = AuditArchiveJson.MAPPER;
 
     private static final DateTimeFormatter OCCURRED_AT = new DateTimeFormatterBuilder()
             .appendPattern("yyyy-MM-dd'T'HH:mm:ss")
@@ -93,7 +93,7 @@ public final class AuditArchiveJsonl {
                     entry.detail(),
                     entry.prevHash(),
                     entry.entryHash()));
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not serialize audit seq " + entry.seq(), exception);
         }
     }
@@ -113,7 +113,7 @@ public final class AuditArchiveJsonl {
                     row.detail(),
                     row.prevHash(),
                     row.entryHash());
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalArgumentException("Audit JSONL line is not valid JSON", exception);
         }
     }

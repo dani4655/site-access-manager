@@ -5,7 +5,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-import com.fasterxml.jackson.databind.JsonNode;
+import tools.jackson.databind.JsonNode;
 import dev.fridman.siteaccess.domain.GateEventType;
 import dev.fridman.siteaccess.outbox.OutboxEventRepository;
 import dev.fridman.siteaccess.outbox.SiteEventPayload;
@@ -69,7 +69,7 @@ class GateIdempotencyTest extends AbstractIntegrationTest {
                 assertThat(result.getResponse().getStatus()).isEqualTo(200);
                 ok++;
                 JsonNode payload = json.readTree(result.getResponse().getContentAsString());
-                assertThat(payload.get("outcome").asText()).isEqualTo("CHECKED_IN");
+                assertThat(payload.get("outcome").asString()).isEqualTo("CHECKED_IN");
                 eventIds.add(payload.get("event").get("id").asLong());
             }
             long checkIns = gateEvents.countByPerson_IdAndEventType(ready.visitorId(), GateEventType.CHECK_IN);
@@ -114,7 +114,7 @@ class GateIdempotencyTest extends AbstractIntegrationTest {
                         .header(GateIdempotencyFilter.HEADER, key)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(otherBody))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.blockers[0].code").value("IDEMPOTENCY_KEY_REUSED"));
 
         MvcResult replay = postGate(ready.world().guardToken, "/api/v1/gates/check-in", key, firstBody, null);
@@ -133,7 +133,7 @@ class GateIdempotencyTest extends AbstractIntegrationTest {
                         .content(checkInBody(ready, "Gate A", null)))
                 .andExpect(status().isOk())
                 .andReturn();
-        assertThat(json.readTree(admitted.getResponse().getContentAsString()).get("outcome").asText()).isEqualTo("CHECKED_IN");
+        assertThat(json.readTree(admitted.getResponse().getContentAsString()).get("outcome").asString()).isEqualTo("CHECKED_IN");
         assertThat(gateEvents.countByPerson_IdAndEventType(ready.visitorId(), GateEventType.CHECK_IN)).isEqualTo(1);
     }
 
@@ -150,7 +150,7 @@ class GateIdempotencyTest extends AbstractIntegrationTest {
 
         MvcResult admitted = postGate(ready.world().guardToken, "/api/v1/gates/check-in", key, body, null);
         assertThat(admitted.getResponse().getStatus()).isEqualTo(200);
-        assertThat(json.readTree(admitted.getResponse().getContentAsString()).get("outcome").asText()).isEqualTo("CHECKED_IN");
+        assertThat(json.readTree(admitted.getResponse().getContentAsString()).get("outcome").asString()).isEqualTo("CHECKED_IN");
     }
 
     @Test
@@ -176,14 +176,14 @@ class GateIdempotencyTest extends AbstractIntegrationTest {
         assertThat(replay.getResponse().getStatus()).isEqualTo(200);
         long eventId = json.readTree(first.getResponse().getContentAsString()).get("event").get("id").asLong();
         assertThat(json.readTree(replay.getResponse().getContentAsString()).get("event").get("id").asLong()).isEqualTo(eventId);
-        assertThat(json.readTree(replay.getResponse().getContentAsString()).get("outcome").asText()).isEqualTo("CHECKED_OUT");
+        assertThat(json.readTree(replay.getResponse().getContentAsString()).get("outcome").asString()).isEqualTo("CHECKED_OUT");
 
         mockMvc.perform(post("/api/v1/gates/check-out")
                         .header("Authorization", "Bearer " + ready.world().guardToken)
                         .header(GateIdempotencyFilter.HEADER, key)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(other))
-                .andExpect(status().isUnprocessableEntity())
+                .andExpect(status().isUnprocessableContent())
                 .andExpect(jsonPath("$.blockers[0].code").value("IDEMPOTENCY_KEY_REUSED"));
 
         assertThat(gateEvents.countByPerson_IdAndEventType(ready.visitorId(), GateEventType.CHECK_OUT)).isEqualTo(1);
@@ -198,7 +198,7 @@ class GateIdempotencyTest extends AbstractIntegrationTest {
                 Instant.now().plus(6, ChronoUnit.HOURS));
         postJson(world.managerToken, "/api/v1/permits/" + permit.get("id").asLong() + "/approve",
                 Map.of("note", "Ready"), status().isOk());
-        return new Ready(world, visitorId, permit.get("reference").asText());
+        return new Ready(world, visitorId, permit.get("reference").asString());
     }
 
     private String checkInBody(Ready ready, String gateName, String note) throws Exception {

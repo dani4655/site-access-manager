@@ -1,9 +1,7 @@
 package dev.fridman.siteaccess.audit.archive;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.audit.AuditCanonicalSerializer;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -12,9 +10,7 @@ import java.util.List;
 
 public final class AuditArchiveManifestFactory {
 
-    private static final ObjectMapper JSON = new ObjectMapper()
-            .registerModule(new JavaTimeModule())
-            .disable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS);
+    private static final ObjectMapper JSON = AuditArchiveJson.MAPPER;
 
     private AuditArchiveManifestFactory() {
     }
@@ -58,7 +54,7 @@ public final class AuditArchiveManifestFactory {
     public static byte[] toJsonBytes(AuditArchiveManifest manifest) {
         try {
             return JSON.writeValueAsBytes(manifest);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not serialize the audit archive manifest", exception);
         }
     }

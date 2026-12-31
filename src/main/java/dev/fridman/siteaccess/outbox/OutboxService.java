@@ -1,7 +1,7 @@
 package dev.fridman.siteaccess.outbox;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.domain.GateEvent;
 import dev.fridman.siteaccess.domain.Permit;
 import dev.fridman.siteaccess.tracing.TraceContext;
@@ -62,7 +62,7 @@ public class OutboxService {
     private String write(UUID eventId, Object payload) {
         try {
             return json.writeValueAsString(payload);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not serialize outbox event " + eventId, exception);
         }
     }

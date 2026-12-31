@@ -52,7 +52,7 @@ public class ApiExceptionHandler {
     @ExceptionHandler(BusinessRuleException.class)
     ProblemDetail business(BusinessRuleException exception, HttpServletRequest request) {
         ProblemDetail problem = ApiErrors.of(
-                HttpStatus.UNPROCESSABLE_ENTITY,
+                HttpStatus.UNPROCESSABLE_CONTENT,
                 "Business rule violation",
                 exception.getMessage(),
                 request.getRequestURI());

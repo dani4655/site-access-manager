@@ -1,7 +1,7 @@
 package dev.fridman.siteaccess.service;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import dev.fridman.siteaccess.config.IdempotencyProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -94,7 +94,7 @@ public class GateIdempotencyStore {
     private String write(Stored stored) {
         try {
             return json.writeValueAsString(stored);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not store an idempotency record", exception);
         }
     }
@@ -102,7 +102,7 @@ public class GateIdempotencyStore {
     private Stored read(String raw) {
         try {
             return json.readValue(raw, Stored.class);
-        } catch (JsonProcessingException exception) {
+        } catch (JacksonException exception) {
             throw new IllegalStateException("Could not read an idempotency record", exception);
         }
     }
